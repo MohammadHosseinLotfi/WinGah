@@ -22,16 +22,21 @@ public partial class App : Application
     private IranClockService _clock = null!;
     private PersianCalendarEngine _calendar = null!;
     private EventsRepository _events = null!;
+    private NotesRepository _notes = null!;
     private ThemeService _themes = null!;
     private GlobalHotkeyService _hotkey = null!;
     private TrayIconService _tray = null!;
     private TaskbarPositionService _taskbarPos = null!;
+    private UpdateService _updates = null!;
 
     private TaskbarClockWindow _taskbarWindow = null!;
     private CalendarFlyoutWindow _flyoutWindow = null!;
     private TrayMenuWindow _trayMenu = null!;
+    private ReminderToastWindow _reminderToast = null!;
+    private UpdateToastWindow _updateToast = null!;
 
     private DispatcherTimer _tickTimer = null!;
+    private DispatcherTimer _updateCheckTimer = null!;
     private NativeMethods.WinEventDelegate? _winEventDelegate;
     private IntPtr _fgHook = IntPtr.Zero;
     private IntPtr _captureHook = IntPtr.Zero;
@@ -69,10 +74,12 @@ public partial class App : Application
         _clock = new IranClockService();
         _calendar = new PersianCalendarEngine();
         _events = new EventsRepository(_calendar);
+        _notes = new NotesRepository();
         _themes = new ThemeService();
         _hotkey = new GlobalHotkeyService();
         _tray = new TrayIconService();
         _taskbarPos = new TaskbarPositionService();
+        _updates = new UpdateService();
 
         // Apply initial theme
         DateOnly today = _clock.GetIranToday();
@@ -97,8 +104,21 @@ public partial class App : Application
 
         // Create windows
         _taskbarWindow = new TaskbarClockWindow();
-        _flyoutWindow = new CalendarFlyoutWindow(_clock, _calendar, _events, _settings, _themes, _hotkey);
+        _flyoutWindow = new CalendarFlyoutWindow(_clock, _calendar, _events, _notes, _settings, _themes, _hotkey, _updates);
         _trayMenu = new TrayMenuWindow();
+        _reminderToast = new ReminderToastWindow();
+        _updateToast = new UpdateToastWindow();
+
+        _reminderToast.CompletedRequested += (note, date) => _notes.SetCompleted(note.Id, date, true);
+        _reminderToast.SnoozeRequested += note => _notes.Snooze(note.Id, _clock.GetIranNow(), 10);
+
+        _updateToast.InstallRequested += HandleInstallUpdateAsync;
+        _updateToast.LaterRequested += tag =>
+        {
+            _settings.Current.DismissedUpdateVersion = tag;
+            _settings.Save();
+        };
+        _flyoutWindow.UpdateInstallRequested += HandleInstallUpdateAsync;
 
         // Wire interactions
         _taskbarWindow.Clicked += () => ToggleFlyout(0);
@@ -148,6 +168,45 @@ public partial class App : Application
         };
         _tickTimer.Tick += (_, _) => RefreshTick();
         _tickTimer.Start();
+
+        // Background GitHub Releases update check: 15s after startup, then every 12 hours
+        _updateCheckTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromSeconds(15)
+        };
+        _updateCheckTimer.Tick += async (_, _) =>
+        {
+            _updateCheckTimer.Interval = TimeSpan.FromHours(12);
+            if (_settings.Current.AutoCheckUpdates)
+                await RunBackgroundUpdateCheckAsync();
+        };
+        _updateCheckTimer.Start();
+    }
+
+    private async Task RunBackgroundUpdateCheckAsync()
+    {
+        UpdateCheckResult res = await _updates.CheckForUpdateAsync();
+        if (!res.UpdateAvailable || res.Release is null) return;
+
+        _flyoutWindow.NotifyUpdateAvailable(res.Release);
+
+        // Don't re-pop toast if user already clicked "Later" for this exact tag
+        if (!string.Equals(_settings.Current.DismissedUpdateVersion, res.Release.TagName, StringComparison.OrdinalIgnoreCase))
+        {
+            _updateToast.ShowUpdate(res.Release);
+        }
+    }
+
+    private async Task<UpdateApplyResult> HandleInstallUpdateAsync(UpdateReleaseInfo release, IProgress<double> progress)
+    {
+        UpdateApplyResult result = await _updates.DownloadAndApplyUpdateAsync(release, progress);
+        if (result.StartedRestart)
+        {
+            // Give UI a moment to show restart message, then cleanly exit so updater script swaps exe & relaunches
+            await Task.Delay(350);
+            ShutdownApp();
+        }
+        return result;
     }
 
     private void InstallTaskbarWinEventHooks()
@@ -261,6 +320,13 @@ public partial class App : Application
         if (_flyoutWindow.IsOpenVisible)
         {
             _flyoutWindow.RefreshLiveClock();
+        }
+
+        // Check Tehran-time reminders & active snoozes
+        var dueReminders = _notes.CheckDueReminders(iranNow, s);
+        if (dueReminders.Count > 0)
+        {
+            _reminderToast.ShowReminder(dueReminders[0], s, _calendar, _settings.Current.EnableReminderSound);
         }
     }
 
@@ -410,6 +476,7 @@ public partial class App : Application
         if (_locationHook != IntPtr.Zero) NativeMethods.UnhookWinEvent(_locationHook);
 
         _tickTimer?.Stop();
+        _updateCheckTimer?.Stop();
         _ipcCts?.Cancel();
         _ipcCts?.Dispose();
         _activateEvent?.Dispose();

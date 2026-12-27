@@ -19,18 +19,23 @@ public partial class CalendarFlyoutWindow : Window
     private readonly IranClockService _clock;
     private readonly PersianCalendarEngine _calendar;
     private readonly EventsRepository _events;
+    private readonly NotesRepository _notes;
     private readonly SettingsService _settings;
     private readonly ThemeService _themes;
     private readonly GlobalHotkeyService _hotkey;
+    private readonly UpdateService _updates;
 
     private IntPtr _hwnd;
     private bool _isClosingAnim;
     private bool _isSideOpen;
+    private bool _isComposerOpen;
     private bool _isMonthPickerOpen;
     private bool _isRecordingHotkey;
     private bool _suppressInputEvents;
 
-    private int _activeTab; // 0=Calendar, 1=Converter, 2=AgeDiff, 3=Settings
+    private int _activeTab; // 0=Calendar, 1=Converter, 2=AgeDiff, 3=Settings, 4=Notes
+    private int _notesFilterMode = 1; // 0=Today, 1=Upcoming, 2=All
+    private DateNoteItem? _editingNote;
     private int _viewYear;
     private int _viewMonth;
     private int _pickerYear;
@@ -44,10 +49,12 @@ public partial class CalendarFlyoutWindow : Window
 
     private readonly DispatcherTimer _toastTimer;
     private DateTime _lastClosedUtc = DateTime.MinValue;
+    private UpdateReleaseInfo? _pendingUpdate;
 
     public event Action? SettingsChanged;
     public event Action? ExitRequested;
     public event Action<bool>? FlyoutVisibilityChanged;
+    public event Func<UpdateReleaseInfo, IProgress<double>, Task<UpdateApplyResult>>? UpdateInstallRequested;
 
     public IntPtr Handle => _hwnd;
     public bool IsOpenVisible => IsVisible && !_isClosingAnim;
@@ -63,18 +70,24 @@ public partial class CalendarFlyoutWindow : Window
         IranClockService clock,
         PersianCalendarEngine calendar,
         EventsRepository events,
+        NotesRepository notes,
         SettingsService settings,
         ThemeService themes,
-        GlobalHotkeyService hotkey)
+        GlobalHotkeyService hotkey,
+        UpdateService updates)
     {
         _clock = clock;
         _calendar = calendar;
         _events = events;
+        _notes = notes;
         _settings = settings;
         _themes = themes;
         _hotkey = hotkey;
+        _updates = updates;
 
         InitializeComponent();
+
+        _notes.NotesChanged += () => Dispatcher.BeginInvoke(RefreshNotesIndicators);
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1600) };
         _toastTimer.Tick += (_, _) =>
@@ -103,6 +116,7 @@ public partial class CalendarFlyoutWindow : Window
         SyncSettingsControls();
         RefreshLiveClock();
         RenderMonthGrid();
+        UpdateNotesNavBadge();
     }
 
     // ==================== SHOW / HIDE ANIMATIONS ====================
@@ -272,11 +286,13 @@ public partial class CalendarFlyoutWindow : Window
         ConverterViewPanel.Visibility = tab == 1 ? Visibility.Visible : Visibility.Collapsed;
         AgeDiffViewPanel.Visibility = tab == 2 ? Visibility.Visible : Visibility.Collapsed;
         SettingsViewPanel.Visibility = tab == 3 ? Visibility.Visible : Visibility.Collapsed;
+        NotesViewPanel.Visibility = tab == 4 ? Visibility.Visible : Visibility.Collapsed;
 
         NavCalendarBtn.Tag = tab == 0 ? "Active" : null;
         NavConverterBtn.Tag = tab == 1 ? "Active" : null;
         NavAgeDiffBtn.Tag = tab == 2 ? "Active" : null;
         NavSettingsBtn.Tag = tab == 3 ? "Active" : null;
+        NavNotesBtn.Tag = tab == 4 ? "Active" : null;
 
         if (tab != 0 && _isSideOpen)
             HideSideCard();
@@ -288,9 +304,11 @@ public partial class CalendarFlyoutWindow : Window
             RecalculateDateDiff();
         }
         if (tab == 3) SyncSettingsControls();
+        if (tab == 4) RenderAllNotesTab();
     }
 
     private void OnNavCalendar(object sender, RoutedEventArgs e) => SwitchTab(0);
+    private void OnNavNotes(object sender, RoutedEventArgs e) => SwitchTab(4);
     private void OnNavConverter(object sender, RoutedEventArgs e) => SwitchTab(1);
     private void OnNavAgeDiff(object sender, RoutedEventArgs e) => SwitchTab(2);
     private void OnNavSettings(object sender, RoutedEventArgs e) => SwitchTab(3);
@@ -352,13 +370,13 @@ public partial class CalendarFlyoutWindow : Window
     {
         var border = new Border
         {
-            CornerRadius = new CornerRadius(11),
-            Width = 40,
-            Height = 40,
+            CornerRadius = new CornerRadius(12),
+            Width = 42,
+            Height = 42,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             Cursor = Cursors.Hand,
-            BorderThickness = new Thickness(1.3),
+            BorderThickness = new Thickness(1.4),
             Tag = cell
         };
 
@@ -385,7 +403,7 @@ public partial class CalendarFlyoutWindow : Window
         }
 
         if (!cell.IsCurrentMonth)
-            border.Opacity = 0.34;
+            border.Opacity = 0.46;
 
         var stack = new StackPanel
         {
@@ -396,8 +414,8 @@ public partial class CalendarFlyoutWindow : Window
         var numText = new TextBlock
         {
             Text = cell.PersianDayText,
-            FontSize = 13,
-            FontWeight = cell.IsToday || cell.IsSelected ? FontWeights.Bold : FontWeights.Medium,
+            FontSize = 15,
+            FontWeight = cell.IsToday || cell.IsSelected ? FontWeights.Bold : FontWeights.SemiBold,
             HorizontalAlignment = HorizontalAlignment.Center
         };
 
@@ -410,32 +428,74 @@ public partial class CalendarFlyoutWindow : Window
 
         stack.Children.Add(numText);
 
-        // Subtle event indicator dot
-        if (cell.HasEvents)
+        // Subtle indicator dots (event dot + distinct warm-gold personal note/reminder dot)
+        bool hasNotes = _notes.HasAnyOnDate(cell.Shamsi);
+        if (cell.HasEvents || hasNotes)
         {
-            var dot = new Ellipse
+            var dotsRow = new StackPanel
             {
-                Width = 3.5,
-                Height = 3.5,
-                Margin = new Thickness(0, 1.5, 0, 0),
-                HorizontalAlignment = HorizontalAlignment.Center
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 1.5, 0, 0)
             };
-            if (cell.IsToday)
-                dot.SetResourceReference(Shape.FillProperty, "AccentOnFillBrush");
-            else if (cell.IsOfficialHoliday)
-                dot.SetResourceReference(Shape.FillProperty, "HolidayTextBrush");
-            else
-                dot.SetResourceReference(Shape.FillProperty, "AccentBrush");
-            stack.Children.Add(dot);
+
+            if (cell.HasEvents)
+            {
+                var dot = new Ellipse
+                {
+                    Width = 3.5,
+                    Height = 3.5,
+                    Margin = hasNotes ? new Thickness(1, 0, 1, 0) : new Thickness(0)
+                };
+                if (cell.IsToday)
+                    dot.SetResourceReference(Shape.FillProperty, "AccentOnFillBrush");
+                else if (cell.IsOfficialHoliday)
+                    dot.SetResourceReference(Shape.FillProperty, "HolidayTextBrush");
+                else
+                    dot.SetResourceReference(Shape.FillProperty, "AccentBrush");
+                dotsRow.Children.Add(dot);
+            }
+
+            if (hasNotes)
+            {
+                var noteDot = new Ellipse
+                {
+                    Width = 4.2,
+                    Height = 4.2,
+                    Margin = cell.HasEvents ? new Thickness(1, 0, 1, 0) : new Thickness(0),
+                    Fill = new SolidColorBrush(cell.IsToday
+                        ? Color.FromRgb(254, 240, 138)
+                        : Color.FromRgb(251, 191, 36))
+                };
+                dotsRow.Children.Add(noteDot);
+            }
+
+            stack.Children.Add(dotsRow);
         }
 
         border.Child = stack;
 
-        // Tooltip preview on hover
+        // Tooltip preview on hover (personal notes/reminders first, then occasions)
+        var tipLines = new List<string>(2);
+        if (hasNotes)
+        {
+            var dayNotes = _notes.GetForDate(cell.Shamsi);
+            if (dayNotes.Count > 0)
+            {
+                var n0 = dayNotes[0];
+                string prefix = n0.HasReminder
+                    ? $"یادآور {PersianCalendarEngine.ToPersianDigits($"{n0.ReminderHour:00}:{n0.ReminderMinute:00}")}: "
+                    : "یادداشت: ";
+                string extra = dayNotes.Count > 1 ? $" (+{PersianCalendarEngine.ToPersianDigits(dayNotes.Count - 1)})" : "";
+                tipLines.Add(prefix + n0.Title + extra);
+            }
+        }
         if (cell.Events.Count > 0)
         {
-            border.ToolTip = cell.Events[0].Title + (cell.Events.Count > 1 ? $" (+{PersianCalendarEngine.ToPersianDigits(cell.Events.Count - 1)})" : "");
+            tipLines.Add(cell.Events[0].Title + (cell.Events.Count > 1 ? $" (+{PersianCalendarEngine.ToPersianDigits(cell.Events.Count - 1)})" : ""));
         }
+        if (tipLines.Count > 0)
+            border.ToolTip = string.Join("\n", tipLines);
 
         border.MouseEnter += (_, _) =>
         {
@@ -604,6 +664,9 @@ public partial class CalendarFlyoutWindow : Window
     {
         if (!_isSideOpen) return;
         _isSideOpen = false;
+        _isComposerOpen = false;
+        SideComposerView.Visibility = Visibility.Collapsed;
+        SideDetailsView.Visibility = Visibility.Visible;
         SideCardBorder.IsHitTestVisible = false;
 
         var slide = new DoubleAnimation(0, -20, TimeSpan.FromMilliseconds(150))
@@ -628,6 +691,10 @@ public partial class CalendarFlyoutWindow : Window
 
     private void PopulateSideCard(DateOnly date)
     {
+        _isComposerOpen = false;
+        SideComposerView.Visibility = Visibility.Collapsed;
+        SideDetailsView.Visibility = Visibility.Visible;
+
         ShamsiDate s = _calendar.ToShamsi(date);
         HijriDate h = _calendar.ToHijri(date, _settings.Current.HijriDayOffset);
         var dayEvents = _events.GetEventsForDate(
@@ -677,6 +744,9 @@ public partial class CalendarFlyoutWindow : Window
         SideShamsiNumText.Text = _calendar.FormatShamsiNumeric(s);
         SideGregText.Text = $"{date.Day} {PersianCalendarEngine.GregorianMonthsShortEnglish[date.Month]} {date.Year}  ({date:yyyy-MM-dd})";
         SideHijriText.Text = _calendar.FormatHijriLong(h);
+
+        // Personal notes & reminders for this day
+        PopulateSideNotesList(s);
 
         // Events list
         SideEventsListPanel.Children.Clear();
@@ -778,6 +848,511 @@ public partial class CalendarFlyoutWindow : Window
             card.Child = content;
             SideEventsListPanel.Children.Add(card);
         }
+    }
+
+    // ==================== PERSONAL NOTES & TEHRAN REMINDERS ====================
+
+    private void UpdateNotesNavBadge()
+    {
+        ShamsiDate todayShamsi = _calendar.ToShamsi(_clock.GetIranToday());
+        NavNotesBadgeDot.Visibility = _notes.HasActiveTodayItems(todayShamsi)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    public void RefreshNotesIndicators()
+    {
+        UpdateNotesNavBadge();
+        RenderMonthGrid();
+        if (_isSideOpen && !_isComposerOpen)
+            PopulateSideNotesList(_calendar.ToShamsi(_selectedDate));
+        if (_activeTab == 4)
+            RenderAllNotesTab();
+    }
+
+    private void PopulateSideNotesList(ShamsiDate date)
+    {
+        var list = _notes.GetForDate(date);
+        SideNotesListPanel.Children.Clear();
+
+        if (list.Count == 0)
+        {
+            SideNotesListPanel.Visibility = Visibility.Collapsed;
+            SideNotesCountPill.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        SideNotesListPanel.Visibility = Visibility.Visible;
+        SideNotesCountPill.Visibility = Visibility.Visible;
+        SideNotesCountText.Text = PersianCalendarEngine.ToPersianDigits(list.Count);
+
+        foreach (DateNoteItem note in list)
+        {
+            SideNotesListPanel.Children.Add(BuildNoteItemCard(note, date, showDateChip: false));
+        }
+    }
+
+    private Border BuildNoteItemCard(DateNoteItem note, ShamsiDate contextShamsi, bool showDateChip, int daysFromToday = 0)
+    {
+        bool done = note.IsCompletedForDate(contextShamsi);
+
+        var card = new Border
+        {
+            CornerRadius = new CornerRadius(11),
+            Padding = new Thickness(9, 8, 9, 8),
+            Margin = new Thickness(0, 0, 0, 6),
+            BorderThickness = new Thickness(1),
+            Cursor = Cursors.Hand,
+            Opacity = done ? 0.56 : 1.0
+        };
+
+        if (note.HasReminder && !done)
+        {
+            card.Background = new SolidColorBrush(Color.FromArgb(26, 251, 191, 36));
+            card.BorderBrush = new SolidColorBrush(Color.FromArgb(80, 251, 191, 36));
+        }
+        else
+        {
+            card.SetResourceReference(Border.BackgroundProperty, "SurfaceBgBrush");
+            card.SetResourceReference(Border.BorderBrushProperty, "SubtleBorderBrush");
+        }
+
+        var rootGrid = new Grid();
+        rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        // Completion circle toggle
+        var checkBtn = new Button
+        {
+            Width = 20,
+            Height = 20,
+            Margin = new Thickness(0, 1, 8, 0),
+            VerticalAlignment = VerticalAlignment.Top,
+            Cursor = Cursors.Hand,
+            ToolTip = done ? "برگرداندن به انجام‌نشده" : "علامت‌گذاری به‌عنوان انجام‌شده"
+        };
+        var checkBorder = new Border
+        {
+            Width = 18,
+            Height = 18,
+            CornerRadius = new CornerRadius(9),
+            BorderThickness = new Thickness(1.5),
+            Background = done ? new SolidColorBrush(Color.FromRgb(251, 191, 36)) : Brushes.Transparent,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(251, 191, 36))
+        };
+        if (done)
+        {
+            checkBorder.Child = new TextBlock
+            {
+                Text = "✓",
+                FontSize = 11,
+                FontWeight = FontWeights.Bold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = new SolidColorBrush(Color.FromRgb(24, 18, 8))
+            };
+        }
+        checkBtn.Template = new ControlTemplate(typeof(Button))
+        {
+            VisualTree = new FrameworkElementFactory(typeof(ContentPresenter))
+        };
+        checkBtn.Content = checkBorder;
+        checkBtn.Click += (_, e) =>
+        {
+            e.Handled = true;
+            _notes.SetCompleted(note.Id, contextShamsi, !done);
+        };
+        Grid.SetColumn(checkBtn, 0);
+        rootGrid.Children.Add(checkBtn);
+
+        // Text + Meta pills
+        var content = new StackPanel();
+        var titleTxt = new TextBlock
+        {
+            Text = note.Title,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+            TextDecorations = done ? TextDecorations.Strikethrough : null
+        };
+        titleTxt.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+        content.Children.Add(titleTxt);
+
+        if (!string.IsNullOrWhiteSpace(note.Body))
+        {
+            var bodyTxt = new TextBlock
+            {
+                Text = note.Body,
+                FontSize = 10.8,
+                TextWrapping = TextWrapping.Wrap,
+                MaxHeight = 36,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 2, 0, 0)
+            };
+            bodyTxt.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+            content.Children.Add(bodyTxt);
+        }
+
+        // Metadata badges row
+        var metaRow = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+        if (showDateChip)
+        {
+            string rel = daysFromToday switch
+            {
+                0 => "امروز",
+                1 => "فردا",
+                -1 => "دیروز",
+                > 1 => $"{PersianCalendarEngine.ToPersianDigits(daysFromToday)} روز دیگر",
+                _ => $"{PersianCalendarEngine.ToPersianDigits(-daysFromToday)} روز پیش"
+            };
+            metaRow.Children.Add(MakeSmallPill(
+                $"{rel} • {_calendar.FormatShamsiShort(contextShamsi)}",
+                "AccentSoftBrush",
+                "AccentBrush"));
+        }
+
+        if (note.HasReminder)
+        {
+            string timeText = PersianCalendarEngine.ToPersianDigits($"{note.ReminderHour:00}:{note.ReminderMinute:00}");
+            metaRow.Children.Add(MakeAmberPill($"{timeText} تهران"));
+        }
+
+        if (note.RepeatYearly)
+        {
+            metaRow.Children.Add(MakeSmallPill("سالانه", "BadgeAncientBgBrush", "BadgeAncientFgBrush"));
+        }
+
+        if (metaRow.Children.Count > 0)
+            content.Children.Add(metaRow);
+
+        Grid.SetColumn(content, 1);
+        rootGrid.Children.Add(content);
+
+        // Delete button
+        var delBtn = new Button
+        {
+            Style = (Style)FindResource("IconPillButton"),
+            Width = 22,
+            Height = 22,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(4, 0, 0, 0),
+            ToolTip = "حذف",
+            Content = new Path
+            {
+                Width = 8,
+                Height = 8,
+                Stretch = Stretch.Uniform,
+                StrokeThickness = 1.7,
+                StrokeStartLineCap = PenLineCap.Round,
+                Data = Geometry.Parse("M1,1 L8,8 M8,1 L1,8")
+            }
+        };
+        ((Path)delBtn.Content).SetResourceReference(Shape.StrokeProperty, "TextMutedBrush");
+        delBtn.Click += (_, e) =>
+        {
+            e.Handled = true;
+            _notes.Delete(note.Id);
+            ShowMiniToast("حذف شد");
+        };
+        Grid.SetColumn(delBtn, 2);
+        rootGrid.Children.Add(delBtn);
+
+        card.Child = rootGrid;
+        card.MouseLeftButtonUp += (_, e) =>
+        {
+            if (e.Handled) return;
+            if (showDateChip)
+            {
+                // Jump from Overview Tab to Calendar + Side Card on that date
+                if (_calendar.TryFromShamsi(contextShamsi.Year, contextShamsi.Month, contextShamsi.Day, out DateOnly target))
+                {
+                    _selectedDate = target;
+                    _viewYear = contextShamsi.Year;
+                    _viewMonth = contextShamsi.Month;
+                    SwitchTab(0);
+                    ShowSideCard(target);
+                    RenderMonthGrid();
+                }
+            }
+            else
+            {
+                OpenSideComposer(note.HasReminder, note);
+            }
+        };
+
+        return card;
+    }
+
+    private static Border MakeSmallPill(string text, string bgResKey, string fgResKey)
+    {
+        var b = new Border
+        {
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(6, 1.5, 6, 1.5),
+            Margin = new Thickness(0, 0, 4, 2)
+        };
+        b.SetResourceReference(Border.BackgroundProperty, bgResKey);
+        var tb = new TextBlock { Text = text, FontSize = 9.5, FontWeight = FontWeights.SemiBold };
+        tb.SetResourceReference(TextBlock.ForegroundProperty, fgResKey);
+        b.Child = tb;
+        return b;
+    }
+
+    private static Border MakeAmberPill(string text)
+    {
+        var b = new Border
+        {
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(6, 1.5, 6, 1.5),
+            Margin = new Thickness(0, 0, 4, 2),
+            Background = new SolidColorBrush(Color.FromArgb(40, 251, 191, 36))
+        };
+        b.Child = new TextBlock
+        {
+            Text = text,
+            FontSize = 9.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Color.FromRgb(251, 191, 36))
+        };
+        return b;
+    }
+
+    // --- Inline Side Card Composer ---
+
+    private void OnSideNewNoteClicked(object sender, RoutedEventArgs e) =>
+        OpenSideComposer(asReminder: false, editing: null);
+
+    private void OnSideNewReminderClicked(object sender, RoutedEventArgs e) =>
+        OpenSideComposer(asReminder: true, editing: null);
+
+    private void OpenSideComposer(bool asReminder, DateNoteItem? editing)
+    {
+        _editingNote = editing;
+        _isComposerOpen = true;
+
+        ShamsiDate s = _calendar.ToShamsi(_selectedDate);
+        ComposerDateSubtitle.Text = _calendar.FormatShamsiLong(_selectedDate, s);
+        ComposerErrorText.Visibility = Visibility.Collapsed;
+
+        if (editing is not null)
+        {
+            ComposerHeaderTitle.Text = editing.HasReminder ? "ویرایش یادآور" : "ویرایش یادداشت";
+            ComposerTitleBox.Text = editing.Title;
+            ComposerBodyBox.Text = editing.Body;
+            ComposerHasReminderToggle.IsChecked = editing.HasReminder;
+            ComposerHourBox.Text = PersianCalendarEngine.ToPersianDigits(editing.ReminderHour, "00");
+            ComposerMinuteBox.Text = PersianCalendarEngine.ToPersianDigits(editing.ReminderMinute, "00");
+            ComposerRepeatToggle.IsChecked = editing.RepeatYearly;
+            ComposerDeleteBtn.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            ComposerHeaderTitle.Text = asReminder ? "یادآور جدید" : "یادداشت جدید";
+            ComposerTitleBox.Text = "";
+            ComposerBodyBox.Text = "";
+            ComposerHasReminderToggle.IsChecked = asReminder;
+
+            DateTime nextTehranHour = _clock.GetIranNow().AddHours(1);
+            ComposerHourBox.Text = PersianCalendarEngine.ToPersianDigits(nextTehranHour.Hour, "00");
+            ComposerMinuteBox.Text = PersianCalendarEngine.ToPersianDigits(0, "00");
+            ComposerRepeatToggle.IsChecked = false;
+            ComposerDeleteBtn.Visibility = Visibility.Collapsed;
+        }
+
+        UpdateComposerReminderFields();
+        SideDetailsView.Visibility = Visibility.Collapsed;
+        SideComposerView.Visibility = Visibility.Visible;
+
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            ComposerTitleBox.Focus();
+            ComposerTitleBox.CaretIndex = ComposerTitleBox.Text.Length;
+        });
+    }
+
+    private void UpdateComposerReminderFields()
+    {
+        bool on = ComposerHasReminderToggle.IsChecked == true;
+        ComposerTimePanel.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        ComposerSaveBtn.Content = on ? "ذخیره یادآور" : "ذخیره یادداشت";
+    }
+
+    private void OnComposerReminderToggled(object sender, RoutedEventArgs e) => UpdateComposerReminderFields();
+
+    private void OnPresetTime09(object s, RoutedEventArgs e) => SetComposerTime(9, 0);
+    private void OnPresetTime12(object s, RoutedEventArgs e) => SetComposerTime(12, 0);
+    private void OnPresetTime18(object s, RoutedEventArgs e) => SetComposerTime(18, 0);
+    private void OnPresetTime21(object s, RoutedEventArgs e) => SetComposerTime(21, 0);
+
+    private void SetComposerTime(int h, int m)
+    {
+        ComposerHourBox.Text = PersianCalendarEngine.ToPersianDigits(h, "00");
+        ComposerMinuteBox.Text = PersianCalendarEngine.ToPersianDigits(m, "00");
+    }
+
+    private void OnComposerTitleKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            SaveComposerNote();
+        }
+    }
+
+    private void OnComposerCancelClicked(object sender, RoutedEventArgs e)
+    {
+        _isComposerOpen = false;
+        _editingNote = null;
+        SideComposerView.Visibility = Visibility.Collapsed;
+        SideDetailsView.Visibility = Visibility.Visible;
+    }
+
+    private void OnComposerSaveClicked(object sender, RoutedEventArgs e) => SaveComposerNote();
+
+    private void SaveComposerNote()
+    {
+        string title = ComposerTitleBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            ComposerErrorText.Text = "لطفاً یک عنوان کوتاه وارد کنید.";
+            ComposerErrorText.Visibility = Visibility.Visible;
+            ComposerTitleBox.Focus();
+            return;
+        }
+
+        bool hasReminder = ComposerHasReminderToggle.IsChecked == true;
+        int hour = 9, minute = 0;
+        if (hasReminder)
+        {
+            if (!TryParseInt(ComposerHourBox.Text, out hour) || hour is < 0 or > 23 ||
+                !TryParseInt(ComposerMinuteBox.Text, out minute) || minute is < 0 or > 59)
+            {
+                ComposerErrorText.Text = "ساعت باید بین ۰ تا ۲۳ و دقیقه بین ۰ تا ۵۹ باشد.";
+                ComposerErrorText.Visibility = Visibility.Visible;
+                return;
+            }
+        }
+
+        ShamsiDate s = _calendar.ToShamsi(_selectedDate);
+        DateNoteItem item = _editingNote ?? new DateNoteItem
+        {
+            ShamsiYear = s.Year,
+            ShamsiMonth = s.Month,
+            ShamsiDay = s.Day
+        };
+
+        item.Title = title;
+        item.Body = ComposerBodyBox.Text.Trim();
+        item.HasReminder = hasReminder;
+        item.ReminderHour = hour;
+        item.ReminderMinute = minute;
+        item.RepeatYearly = ComposerRepeatToggle.IsChecked == true;
+        if (hasReminder)
+            item.LastTriggeredKey = ""; // Allow re-triggering if user edited time
+
+        _notes.AddOrUpdate(item);
+        _editingNote = null;
+        _isComposerOpen = false;
+        PopulateSideCard(_selectedDate);
+        ShowMiniToast(hasReminder ? "یادآور ذخیره شد" : "یادداشت ذخیره شد");
+    }
+
+    private void OnComposerDeleteClicked(object sender, RoutedEventArgs e)
+    {
+        if (_editingNote is not null)
+        {
+            _notes.Delete(_editingNote.Id);
+            _editingNote = null;
+        }
+        _isComposerOpen = false;
+        PopulateSideCard(_selectedDate);
+        ShowMiniToast("حذف شد");
+    }
+
+    // --- Tab 4: Overview Notes & Reminders ---
+
+    private void OnNotesFilterToday(object s, RoutedEventArgs e) { _notesFilterMode = 0; RenderAllNotesTab(); }
+    private void OnNotesFilterUpcoming(object s, RoutedEventArgs e) { _notesFilterMode = 1; RenderAllNotesTab(); }
+    private void OnNotesFilterAll(object s, RoutedEventArgs e) { _notesFilterMode = 2; RenderAllNotesTab(); }
+
+    private void OnQuickAddTodayReminder(object sender, RoutedEventArgs e)
+    {
+        DateOnly today = _clock.GetIranToday();
+        ShamsiDate s = _calendar.ToShamsi(today);
+        _selectedDate = today;
+        _viewYear = s.Year;
+        _viewMonth = s.Month;
+        SwitchTab(0);
+        ShowSideCard(today);
+        RenderMonthGrid();
+        OpenSideComposer(asReminder: true, editing: null);
+    }
+
+    private void RenderAllNotesTab()
+    {
+        NotesFilterTodayBtn.Tag = _notesFilterMode == 0 ? "Active" : null;
+        NotesFilterUpcomingBtn.Tag = _notesFilterMode == 1 ? "Active" : null;
+        NotesFilterAllBtn.Tag = _notesFilterMode == 2 ? "Active" : null;
+
+        AllNotesListPanel.Children.Clear();
+        DateOnly today = _clock.GetIranToday();
+        var entries = _notes.GetFilteredEntries(today, _calendar, _notesFilterMode);
+
+        if (entries.Count == 0)
+        {
+            var emptyBox = new Border
+            {
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(16, 26, 16, 26),
+                Margin = new Thickness(0, 12, 0, 0),
+                BorderThickness = new Thickness(1)
+            };
+            emptyBox.SetResourceReference(Border.BackgroundProperty, "SurfaceBgBrush");
+            emptyBox.SetResourceReference(Border.BorderBrushProperty, "SubtleBorderBrush");
+
+            var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            var msg = new TextBlock
+            {
+                Text = _notesFilterMode == 0
+                    ? "برای امروز یادداشت یا یادآوری ثبت نشده است."
+                    : "هنوز یادداشت یا یادآوری ثبت نشده است.",
+                FontSize = 12,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap
+            };
+            msg.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+
+            var hint = new TextBlock
+            {
+                Text = "روی هر روز در تقویم کلیک کنید یا از دکمه بالا یک یادآور جدید بسازید.",
+                FontSize = 10.5,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 6, 0, 0)
+            };
+            hint.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+
+            sp.Children.Add(msg);
+            sp.Children.Add(hint);
+            emptyBox.Child = sp;
+            AllNotesListPanel.Children.Add(emptyBox);
+            return;
+        }
+
+        foreach (UpcomingNoteEntry entry in entries)
+        {
+            AllNotesListPanel.Children.Add(
+                BuildNoteItemCard(entry.Note, entry.NextShamsiDate, showDateChip: true, daysFromToday: entry.DaysFromToday));
+        }
+    }
+
+    private void ShowMiniToast(string message)
+    {
+        ToastText.Text = message;
+        AnimateOpacity(ToastBanner, 1, 140);
+        _toastTimer.Stop();
+        _toastTimer.Start();
     }
 
     // ==================== COPY & TOAST ====================
@@ -1197,6 +1772,11 @@ public partial class CalendarFlyoutWindow : Window
         StartupToggle.IsChecked = s.StartWithWindows;
         AncientEventsToggle.IsChecked = s.ShowAncientEvents;
         IntlEventsToggle.IsChecked = s.ShowInternationalEvents;
+        ReminderSoundToggle.IsChecked = s.EnableReminderSound;
+        AutoUpdateToggle.IsChecked = s.AutoCheckUpdates;
+
+        UpdateCurrentVersionText.Text = $"نسخه فعلی: {PersianCalendarEngine.ToPersianDigits(_updates.CurrentVersionDisplay)}";
+        RefreshUpdateControls(_updates.AvailableUpdate ?? _pendingUpdate);
 
         string sign = s.HijriDayOffset > 0 ? "+" : (s.HijriDayOffset < 0 ? "−" : "");
         HijriOffsetText.Text = $"{sign}{PersianCalendarEngine.ToPersianDigits(Math.Abs(s.HijriDayOffset))} روز";
@@ -1263,6 +1843,8 @@ public partial class CalendarFlyoutWindow : Window
         s.ShowSecondsOnTaskbar = TaskbarSecondsToggle.IsChecked == true;
         s.ShowAncientEvents = AncientEventsToggle.IsChecked == true;
         s.ShowInternationalEvents = IntlEventsToggle.IsChecked == true;
+        s.EnableReminderSound = ReminderSoundToggle.IsChecked == true;
+        s.AutoCheckUpdates = AutoUpdateToggle.IsChecked == true;
 
         bool newHotkeyEnabled = HotkeyEnabledToggle.IsChecked == true;
         if (newHotkeyEnabled != s.HotkeyEnabled)
@@ -1330,6 +1912,98 @@ public partial class CalendarFlyoutWindow : Window
         HotkeyStatusText.SetResourceReference(TextBlock.ForegroundProperty, res.Success ? "AccentBrush" : "HolidayTextBrush");
         SyncSettingsControls();
         UpdateRecordingVisual();
+    }
+
+    public void NotifyUpdateAvailable(UpdateReleaseInfo? release)
+    {
+        _pendingUpdate = release;
+        RefreshUpdateControls(release);
+    }
+
+    private void RefreshUpdateControls(UpdateReleaseInfo? release)
+    {
+        if (release is not null)
+        {
+            string verFa = PersianCalendarEngine.ToPersianDigits(release.TagName.TrimStart('v', 'V'));
+            NavSettingsBadgeDot.Visibility = Visibility.Visible;
+            InstallUpdateBtn.Visibility = Visibility.Visible;
+            InstallUpdateBtn.Content = string.IsNullOrWhiteSpace(release.AssetDownloadUrl)
+                ? $"مشاهده نسخه جدید {verFa}"
+                : $"آپدیت خودکار به نسخه {verFa}";
+            UpdateStatusText.Text = $"نسخه جدید {verFa} روی گیت‌هاب آماده است!";
+            UpdateStatusText.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+        }
+        else
+        {
+            NavSettingsBadgeDot.Visibility = Visibility.Collapsed;
+            InstallUpdateBtn.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private async void OnCheckUpdateClicked(object sender, RoutedEventArgs e)
+    {
+        CheckUpdateBtn.IsEnabled = false;
+        CheckUpdateBtn.Content = "در حال بررسی...";
+        UpdateStatusText.Text = "در حال بررسی آخرین نسخه در گیت‌هاب...";
+        UpdateStatusText.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+
+        UpdateCheckResult result = await _updates.CheckForUpdateAsync();
+
+        CheckUpdateBtn.IsEnabled = true;
+        CheckUpdateBtn.Content = "بررسی آپدیت";
+        UpdateStatusText.Text = result.StatusMessage;
+
+        if (result.UpdateAvailable && result.Release is not null)
+        {
+            _pendingUpdate = result.Release;
+            RefreshUpdateControls(result.Release);
+        }
+        else
+        {
+            _pendingUpdate = null;
+            RefreshUpdateControls(null);
+            UpdateStatusText.SetResourceReference(
+                TextBlock.ForegroundProperty,
+                result.Success ? "AccentBrush" : "HolidayTextBrush");
+        }
+    }
+
+    private async void OnInstallUpdateClicked(object sender, RoutedEventArgs e)
+    {
+        UpdateReleaseInfo? release = _updates.AvailableUpdate ?? _pendingUpdate;
+        if (release is null) return;
+
+        if (UpdateInstallRequested is null)
+        {
+            UpdateService.OpenUrl(release.ReleaseUrl);
+            return;
+        }
+
+        CheckUpdateBtn.IsEnabled = false;
+        InstallUpdateBtn.IsEnabled = false;
+        SettingsUpdateProgressPanel.Visibility = Visibility.Visible;
+        SettingsUpdateProgressBar.Width = 0;
+        UpdateStatusText.Text = "در حال دانلود نسخه جدید... ۰٪";
+        UpdateStatusText.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+
+        double maxW = Math.Max(140, SettingsUpdateProgressPanel.ActualWidth > 40 ? SettingsUpdateProgressPanel.ActualWidth : 300);
+        var progress = new Progress<double>(pct =>
+        {
+            int p = (int)Math.Round(pct);
+            UpdateStatusText.Text = $"در حال دانلود نسخه جدید... {PersianCalendarEngine.ToPersianDigits(p)}٪";
+            SettingsUpdateProgressBar.Width = maxW * (pct / 100.0);
+        });
+
+        UpdateApplyResult result = await UpdateInstallRequested.Invoke(release, progress);
+        UpdateStatusText.Text = result.Message;
+
+        if (!result.StartedRestart)
+        {
+            SettingsUpdateProgressPanel.Visibility = Visibility.Collapsed;
+            CheckUpdateBtn.IsEnabled = true;
+            InstallUpdateBtn.IsEnabled = true;
+            UpdateStatusText.SetResourceReference(TextBlock.ForegroundProperty, "HolidayTextBrush");
+        }
     }
 
     private void OnOpenTelegramClicked(object sender, RoutedEventArgs e)
@@ -1405,7 +2079,11 @@ public partial class CalendarFlyoutWindow : Window
 
         if (e.Key == Key.Escape)
         {
-            if (_isMonthPickerOpen)
+            if (_isComposerOpen)
+            {
+                OnComposerCancelClicked(this, new RoutedEventArgs());
+            }
+            else if (_isMonthPickerOpen)
             {
                 ToggleMonthPicker(false);
             }

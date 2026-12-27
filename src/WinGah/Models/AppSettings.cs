@@ -28,4 +28,8 @@ public sealed class AppSettings
     public int HijriDayOffset { get; set; } = 0;
     public bool ShowAncientEvents { get; set; } = true;
     public bool ShowInternationalEvents { get; set; } = true;
+    public bool EnableReminderSound { get; set; } = true;
+
+    public bool AutoCheckUpdates { get; set; } = true;
+    public string DismissedUpdateVersion { get; set; } = "";
 }

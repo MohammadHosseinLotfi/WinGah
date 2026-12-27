@@ -23,46 +23,38 @@
 
     <Border x:Name="PillBorder"
             CornerRadius="6"
-            Padding="10,2,10,3"
+            Padding="11,2,11,2"
             Background="Transparent"
             BorderThickness="1"
             BorderBrush="Transparent"
             Cursor="Hand"
-            MinWidth="84">
+            MinWidth="90">
         <Grid>
-            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,-1,0,1">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                 <TextBlock x:Name="TimeText"
                            Text="۱۷:۳۲:۱۵"
-                           FontSize="12"
+                           FontSize="13.2"
                            FontWeight="SemiBold"
                            HorizontalAlignment="Center"
                            TextAlignment="Center"
-                           LineHeight="14.5"
+                           LineHeight="16"
                            LineStackingStrategy="BlockLineHeight"
                            Foreground="#F8FAFC"/>
                 <TextBlock x:Name="DateText"
                            Text="۱۴۰۵/۱۰/۰۶"
-                           FontSize="10.6"
+                           FontSize="11.8"
                            FontWeight="Normal"
-                           Opacity="0.86"
+                           Opacity="0.92"
                            HorizontalAlignment="Center"
                            TextAlignment="Center"
-                           LineHeight="13.5"
+                           LineHeight="15"
                            LineStackingStrategy="BlockLineHeight"
                            Margin="0,1,0,0"
                            Foreground="#E2E8F0"/>
             </StackPanel>
 
-            <!-- Subtle bottom active indicator cleanly separated below the date -->
-            <Border x:Name="ActiveBar"
-                    Height="2"
-                    Width="18"
-                    CornerRadius="1"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Bottom"
-                    Margin="0,0,0,-2"
-                    Visibility="Collapsed"
-                    Background="#2DD4BF"/>
+            <!-- Kept collapsed so text matches Windows 11's native clean taskbar pill -->
+            <Border x:Name="ActiveBar" Visibility="Collapsed" Width="0" Height="0"/>
         </Grid>
     </Border>
 </Window>

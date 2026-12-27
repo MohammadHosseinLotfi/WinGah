@@ -125,7 +125,6 @@ public partial class TaskbarClockWindow : Window
     public void SetFlyoutOpenState(bool isOpen)
     {
         _isFlyoutOpen = isOpen;
-        ActiveBar.Visibility = isOpen ? Visibility.Visible : Visibility.Collapsed;
         RefreshPillVisual();
     }
 
