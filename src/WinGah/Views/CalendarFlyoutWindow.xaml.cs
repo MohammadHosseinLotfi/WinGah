@@ -1,0 +1,1464 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using WinGah.Interop;
+using WinGah.Models;
+using WinGah.Services;
+
+namespace WinGah.Views;
+
+public partial class CalendarFlyoutWindow : Window
+{
+    private readonly IranClockService _clock;
+    private readonly PersianCalendarEngine _calendar;
+    private readonly EventsRepository _events;
+    private readonly SettingsService _settings;
+    private readonly ThemeService _themes;
+    private readonly GlobalHotkeyService _hotkey;
+
+    private IntPtr _hwnd;
+    private bool _isClosingAnim;
+    private bool _isSideOpen;
+    private bool _isMonthPickerOpen;
+    private bool _isRecordingHotkey;
+    private bool _suppressInputEvents;
+
+    private int _activeTab; // 0=Calendar, 1=Converter, 2=AgeDiff, 3=Settings
+    private int _viewYear;
+    private int _viewMonth;
+    private int _pickerYear;
+    private DateOnly _selectedDate;
+    private DateOnly _renderedToday;
+
+    private int _convSourceCal; // 0=Shamsi, 1=Greg, 2=Hijri
+    private DateConversionResult? _lastConvResult;
+    private bool _ageDiffIsAgeMode = true;
+    private bool _calcInputIsShamsi = true;
+
+    private readonly DispatcherTimer _toastTimer;
+    private DateTime _lastClosedUtc = DateTime.MinValue;
+
+    public event Action? SettingsChanged;
+    public event Action? ExitRequested;
+    public event Action<bool>? FlyoutVisibilityChanged;
+
+    public IntPtr Handle => _hwnd;
+    public bool IsOpenVisible => IsVisible && !_isClosingAnim;
+    public bool WasJustClosed => (DateTime.UtcNow - _lastClosedUtc).TotalMilliseconds < 240;
+
+    // Day / Night vector path data
+    private static readonly Geometry SunGeometry = Geometry.Parse(
+        "M10,6.2 A3.8,3.8 0 1 1 9.99,6.2 Z M10,1.5 V3.6 M10,16.4 V18.5 M1.5,10 H3.6 M16.4,10 H18.5 M4,4 L5.5,5.5 M14.5,14.5 L16,16 M16,4 L14.5,5.5 M5.5,14.5 L4,16");
+    private static readonly Geometry MoonGeometry = Geometry.Parse(
+        "M12.5,2.5 A7.5,7.5 0 1 0 18.2,14.6 A6.1,6.1 0 1 1 12.5,2.5 Z");
+
+    public CalendarFlyoutWindow(
+        IranClockService clock,
+        PersianCalendarEngine calendar,
+        EventsRepository events,
+        SettingsService settings,
+        ThemeService themes,
+        GlobalHotkeyService hotkey)
+    {
+        _clock = clock;
+        _calendar = calendar;
+        _events = events;
+        _settings = settings;
+        _themes = themes;
+        _hotkey = hotkey;
+
+        InitializeComponent();
+
+        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1600) };
+        _toastTimer.Tick += (_, _) =>
+        {
+            _toastTimer.Stop();
+            AnimateOpacity(ToastBanner, 0, 220);
+        };
+
+        SourceInitialized += (_, _) =>
+        {
+            _hwnd = new WindowInteropHelper(this).Handle;
+            int exStyle = NativeMethods.GetWindowLongW(_hwnd, NativeMethods.GWL_EXSTYLE);
+            NativeMethods.SetWindowLongW(_hwnd, NativeMethods.GWL_EXSTYLE, exStyle | NativeMethods.WS_EX_TOOLWINDOW);
+        };
+
+        DateOnly today = _clock.GetIranToday();
+        ShamsiDate todayShamsi = _calendar.ToShamsi(today);
+        _renderedToday = today;
+        _selectedDate = today;
+        _viewYear = todayShamsi.Year;
+        _viewMonth = todayShamsi.Month;
+        _pickerYear = todayShamsi.Year;
+
+        InitializeDefaultToolInputs(today);
+        SwitchTab(0);
+        SyncSettingsControls();
+        RefreshLiveClock();
+        RenderMonthGrid();
+    }
+
+    // ==================== SHOW / HIDE ANIMATIONS ====================
+
+    public void OpenFlyout(double taskbarTopDip, double monitorRightDip, int initialTab = 0)
+    {
+        _isClosingAnim = false;
+        _isRecordingHotkey = false;
+        UpdateRecordingVisual();
+
+        DateOnly today = _clock.GetIranToday();
+        if (today != _renderedToday)
+        {
+            _renderedToday = today;
+            ShamsiDate ts = _calendar.ToShamsi(today);
+            _viewYear = ts.Year;
+            _viewMonth = ts.Month;
+            _selectedDate = today;
+            RenderMonthGrid();
+        }
+
+        ApplySeasonalEffectConfig();
+        RefreshLiveClock();
+        SyncSettingsControls();
+        SwitchTab(initialTab);
+
+        // Anchor bottom-right directly above the Windows 11 taskbar
+        Rect work = SystemParameters.WorkArea;
+        double rightEdge = monitorRightDip > 200 ? monitorRightDip : work.Right;
+        double bottomEdge = taskbarTopDip > 200 ? taskbarTopDip : work.Bottom;
+
+        Left = Math.Max(4, rightEdge - Width + 2);
+        Top = Math.Max(4, bottomEdge - Height + 4);
+
+        Opacity = 0;
+        FlyoutSlideTransform.Y = 36;
+        Show();
+
+        if (_hwnd != IntPtr.Zero)
+            NativeMethods.SetForegroundWindow(_hwnd);
+        Activate();
+
+        // Smooth bottom-to-top glide + fade-in
+        var slideAnim = new DoubleAnimation(36, 0, TimeSpan.FromMilliseconds(240))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        var fadeAnim = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(185))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+        };
+
+        FlyoutSlideTransform.BeginAnimation(TranslateTransform.YProperty, slideAnim);
+        BeginAnimation(OpacityProperty, fadeAnim);
+
+        SeasonalEffects.Start();
+        FlyoutVisibilityChanged?.Invoke(true);
+    }
+
+    public void CloseFlyout()
+    {
+        if (!IsVisible || _isClosingAnim) return;
+        _isClosingAnim = true;
+        _isRecordingHotkey = false;
+        UpdateRecordingVisual();
+        _lastClosedUtc = DateTime.UtcNow;
+
+        SeasonalEffects.Stop();
+
+        var slideAnim = new DoubleAnimation(0, 22, TimeSpan.FromMilliseconds(140))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+        };
+        var fadeAnim = new DoubleAnimation(Opacity, 0, TimeSpan.FromMilliseconds(140))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
+        };
+        fadeAnim.Completed += (_, _) =>
+        {
+            if (_isClosingAnim)
+            {
+                Hide();
+                _isClosingAnim = false;
+                FlyoutVisibilityChanged?.Invoke(false);
+            }
+        };
+
+        FlyoutSlideTransform.BeginAnimation(TranslateTransform.YProperty, slideAnim);
+        BeginAnimation(OpacityProperty, fadeAnim);
+    }
+
+    public void ApplySeasonalEffectConfig()
+    {
+        ThemePalette p = _themes.ActivePalette;
+        ActiveThemeBadgeText.Text = p.DisplayName;
+        SeasonalEffects.Configure(p.ActiveSeason, p.IsDark, _settings.Current.EnableSeasonalEffects);
+        if (IsOpenVisible)
+            SeasonalEffects.Start();
+        else
+            SeasonalEffects.Stop();
+    }
+
+    private void OnMainClipGridSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        MainClipGrid.Clip = new RectangleGeometry(new Rect(0, 0, e.NewSize.Width, e.NewSize.Height), 17, 17);
+    }
+
+    private void OnWindowDeactivated(object? sender, EventArgs e)
+    {
+        CloseFlyout();
+    }
+
+    // ==================== LIVE CLOCK & HEADER ====================
+
+    public void RefreshLiveClock()
+    {
+        DateTime iranNow = _clock.GetIranNow();
+        DateOnly iranToday = DateOnly.FromDateTime(iranNow);
+
+        HeroClockHmText.Text = PersianCalendarEngine.ToPersianDigits($"{iranNow.Hour:00}:{iranNow.Minute:00}");
+        HeroClockSecText.Text = PersianCalendarEngine.ToPersianDigits($"{iranNow.Second:00}");
+
+        bool isDay = _clock.IsDaytime(iranNow);
+        DayNightIcon.Data = isDay ? SunGeometry : MoonGeometry;
+        if (isDay)
+        {
+            DayNightIcon.SetResourceReference(Shape.StrokeProperty, "AccentBrush");
+            DayNightIcon.StrokeThickness = 1.7;
+            DayNightIcon.Fill = Brushes.Transparent;
+        }
+        else
+        {
+            DayNightIcon.Stroke = null;
+            DayNightIcon.StrokeThickness = 0;
+            DayNightIcon.SetResourceReference(Shape.FillProperty, "AccentBrush");
+        }
+
+        IranPhaseText.Text = _clock.GetPhaseLabel(iranNow);
+        string? diffLabel = _clock.GetLocalOffsetDiffLabel();
+        LocalOffsetDiffText.Text = diffLabel ?? "هم‌زمان با ساعت سیستم";
+        LocalOffsetDiffText.Visibility = Visibility.Visible;
+
+        ShamsiDate shamsiToday = _calendar.ToShamsi(iranToday);
+        HijriDate hijriToday = _calendar.ToHijri(iranToday, _settings.Current.HijriDayOffset);
+
+        HeroTodayShamsiText.Text = _calendar.FormatShamsiLong(iranToday, shamsiToday);
+        HeroTodayHijriText.Text = _calendar.FormatHijriLong(hijriToday);
+        HeroTodayGregText.Text = _calendar.FormatGregorianLong(iranToday);
+
+        if (iranToday != _renderedToday)
+        {
+            _renderedToday = iranToday;
+            RenderMonthGrid();
+            if (_isSideOpen) PopulateSideCard(_selectedDate);
+        }
+    }
+
+    // ==================== NAVIGATION ====================
+
+    private void SwitchTab(int tab)
+    {
+        _activeTab = tab;
+        _isRecordingHotkey = false;
+        UpdateRecordingVisual();
+
+        CalendarViewPanel.Visibility = tab == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ConverterViewPanel.Visibility = tab == 1 ? Visibility.Visible : Visibility.Collapsed;
+        AgeDiffViewPanel.Visibility = tab == 2 ? Visibility.Visible : Visibility.Collapsed;
+        SettingsViewPanel.Visibility = tab == 3 ? Visibility.Visible : Visibility.Collapsed;
+
+        NavCalendarBtn.Tag = tab == 0 ? "Active" : null;
+        NavConverterBtn.Tag = tab == 1 ? "Active" : null;
+        NavAgeDiffBtn.Tag = tab == 2 ? "Active" : null;
+        NavSettingsBtn.Tag = tab == 3 ? "Active" : null;
+
+        if (tab != 0 && _isSideOpen)
+            HideSideCard();
+
+        if (tab == 1) RecalculateConverter();
+        if (tab == 2)
+        {
+            RecalculateAge();
+            RecalculateDateDiff();
+        }
+        if (tab == 3) SyncSettingsControls();
+    }
+
+    private void OnNavCalendar(object sender, RoutedEventArgs e) => SwitchTab(0);
+    private void OnNavConverter(object sender, RoutedEventArgs e) => SwitchTab(1);
+    private void OnNavAgeDiff(object sender, RoutedEventArgs e) => SwitchTab(2);
+    private void OnNavSettings(object sender, RoutedEventArgs e) => SwitchTab(3);
+
+    // ==================== MONTHLY CALENDAR GRID ====================
+
+    public void RenderMonthGrid()
+    {
+        CurrentMonthYearText.Text = $"{PersianCalendarEngine.PersianMonths[_viewMonth]} {PersianCalendarEngine.ToPersianDigits(_viewYear)}";
+
+        DateOnly today = _clock.GetIranToday();
+        ShamsiDate todayShamsi = _calendar.ToShamsi(today);
+        bool isCurrentMonthView = _viewYear == todayShamsi.Year && _viewMonth == todayShamsi.Month;
+        GoTodayBtn.Visibility = (!isCurrentMonthView || _selectedDate != today) ? Visibility.Visible : Visibility.Collapsed;
+
+        DateOnly firstOfMonth = _calendar.FromShamsi(_viewYear, _viewMonth, 1);
+        int startCol = PersianCalendarEngine.GetPersianWeekdayIndex(firstOfMonth.DayOfWeek);
+        DateOnly gridStart = firstOfMonth.AddDays(-startCol);
+
+        CalendarDaysGrid.Children.Clear();
+
+        for (int i = 0; i < 42; i++)
+        {
+            DateOnly cellDate = gridStart.AddDays(i);
+            ShamsiDate shamsi = _calendar.ToShamsi(cellDate);
+            HijriDate hijri = _calendar.ToHijri(cellDate, _settings.Current.HijriDayOffset);
+            var dayEvents = _events.GetEventsForDate(
+                cellDate,
+                _settings.Current.HijriDayOffset,
+                _settings.Current.ShowAncientEvents,
+                _settings.Current.ShowInternationalEvents);
+
+            bool isCurrentMonth = shamsi.Year == _viewYear && shamsi.Month == _viewMonth;
+            bool isToday = cellDate == today;
+            bool isSelected = cellDate == _selectedDate && _isSideOpen;
+            bool isFriday = cellDate.DayOfWeek == DayOfWeek.Friday;
+            bool isOfficialHoliday = dayEvents.Any(ev => ev.IsHoliday);
+            bool isHoliday = isFriday || isOfficialHoliday;
+
+            var cell = new CalendarDayCell
+            {
+                GregorianDate = cellDate,
+                Shamsi = shamsi,
+                Hijri = hijri,
+                IsCurrentMonth = isCurrentMonth,
+                IsToday = isToday,
+                IsFriday = isFriday,
+                IsOfficialHoliday = isOfficialHoliday,
+                IsSelected = isSelected,
+                Events = dayEvents,
+                PersianDayText = PersianCalendarEngine.ToPersianDigits(shamsi.Day)
+            };
+
+            CalendarDaysGrid.Children.Add(BuildDayCellElement(cell));
+        }
+    }
+
+    private UIElement BuildDayCellElement(CalendarDayCell cell)
+    {
+        var border = new Border
+        {
+            CornerRadius = new CornerRadius(11),
+            Width = 40,
+            Height = 40,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Cursor = Cursors.Hand,
+            BorderThickness = new Thickness(1.3),
+            Tag = cell
+        };
+
+        // Visual priority: Today > Selected > Official Holiday tint > Default
+        if (cell.IsToday)
+        {
+            border.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+            border.SetResourceReference(Border.BorderBrushProperty, cell.IsSelected ? "TextPrimaryBrush" : "AccentBrush");
+        }
+        else if (cell.IsSelected)
+        {
+            border.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
+            border.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+        }
+        else if (cell.IsOfficialHoliday && cell.IsCurrentMonth)
+        {
+            border.SetResourceReference(Border.BackgroundProperty, "HolidaySoftBrush");
+            border.BorderBrush = Brushes.Transparent;
+        }
+        else
+        {
+            border.Background = Brushes.Transparent;
+            border.BorderBrush = Brushes.Transparent;
+        }
+
+        if (!cell.IsCurrentMonth)
+            border.Opacity = 0.34;
+
+        var stack = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+
+        var numText = new TextBlock
+        {
+            Text = cell.PersianDayText,
+            FontSize = 13,
+            FontWeight = cell.IsToday || cell.IsSelected ? FontWeights.Bold : FontWeights.Medium,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+
+        if (cell.IsToday)
+            numText.SetResourceReference(TextBlock.ForegroundProperty, "AccentOnFillBrush");
+        else if (cell.IsHoliday)
+            numText.SetResourceReference(TextBlock.ForegroundProperty, "HolidayTextBrush");
+        else
+            numText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+
+        stack.Children.Add(numText);
+
+        // Subtle event indicator dot
+        if (cell.HasEvents)
+        {
+            var dot = new Ellipse
+            {
+                Width = 3.5,
+                Height = 3.5,
+                Margin = new Thickness(0, 1.5, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            if (cell.IsToday)
+                dot.SetResourceReference(Shape.FillProperty, "AccentOnFillBrush");
+            else if (cell.IsOfficialHoliday)
+                dot.SetResourceReference(Shape.FillProperty, "HolidayTextBrush");
+            else
+                dot.SetResourceReference(Shape.FillProperty, "AccentBrush");
+            stack.Children.Add(dot);
+        }
+
+        border.Child = stack;
+
+        // Tooltip preview on hover
+        if (cell.Events.Count > 0)
+        {
+            border.ToolTip = cell.Events[0].Title + (cell.Events.Count > 1 ? $" (+{PersianCalendarEngine.ToPersianDigits(cell.Events.Count - 1)})" : "");
+        }
+
+        border.MouseEnter += (_, _) =>
+        {
+            if (!cell.IsToday && !cell.IsSelected)
+                border.SetResourceReference(Border.BackgroundProperty, "SurfaceHoverBrush");
+        };
+        border.MouseLeave += (_, _) =>
+        {
+            if (!cell.IsToday && !cell.IsSelected)
+            {
+                if (cell.IsOfficialHoliday && cell.IsCurrentMonth)
+                    border.SetResourceReference(Border.BackgroundProperty, "HolidaySoftBrush");
+                else
+                    border.Background = Brushes.Transparent;
+            }
+        };
+        border.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            OnDayCellClicked(cell);
+        };
+
+        return border;
+    }
+
+    private void OnDayCellClicked(CalendarDayCell cell)
+    {
+        if (_isSideOpen && _selectedDate == cell.GregorianDate)
+        {
+            HideSideCard();
+            RenderMonthGrid();
+            return;
+        }
+
+        _selectedDate = cell.GregorianDate;
+
+        // If user clicked an adjacent-month day, jump smoothly to that month
+        if (!cell.IsCurrentMonth)
+        {
+            _viewYear = cell.Shamsi.Year;
+            _viewMonth = cell.Shamsi.Month;
+        }
+
+        ShowSideCard(cell.GregorianDate);
+        RenderMonthGrid();
+    }
+
+    private void OnPrevMonthClicked(object sender, RoutedEventArgs e) => ShiftMonth(-1);
+    private void OnNextMonthClicked(object sender, RoutedEventArgs e) => ShiftMonth(1);
+
+    private void ShiftMonth(int delta)
+    {
+        _viewMonth += delta;
+        if (_viewMonth < 1)
+        {
+            _viewMonth = 12;
+            _viewYear--;
+        }
+        else if (_viewMonth > 12)
+        {
+            _viewMonth = 1;
+            _viewYear++;
+        }
+        RenderMonthGrid();
+    }
+
+    private void OnGoTodayClicked(object sender, RoutedEventArgs e)
+    {
+        DateOnly today = _clock.GetIranToday();
+        ShamsiDate s = _calendar.ToShamsi(today);
+        _viewYear = s.Year;
+        _viewMonth = s.Month;
+        _selectedDate = today;
+        if (_isMonthPickerOpen) ToggleMonthPicker(false);
+        RenderMonthGrid();
+        if (_isSideOpen) PopulateSideCard(today);
+    }
+
+    private void OnCalendarMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (_isMonthPickerOpen) return;
+        ShiftMonth(e.Delta > 0 ? -1 : 1);
+        e.Handled = true;
+    }
+
+    // ==================== QUICK MONTH / YEAR PICKER ====================
+
+    private void OnToggleMonthYearPicker(object sender, RoutedEventArgs e)
+    {
+        ToggleMonthPicker(!_isMonthPickerOpen);
+    }
+
+    private void ToggleMonthPicker(bool open)
+    {
+        _isMonthPickerOpen = open;
+        QuickPickerOverlay.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        MonthGridContainer.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
+        if (open)
+        {
+            _pickerYear = _viewYear;
+            RenderQuickPicker();
+        }
+    }
+
+    private void RenderQuickPicker()
+    {
+        PickerYearText.Text = PersianCalendarEngine.ToPersianDigits(_pickerYear);
+        PickerMonthsGrid.Children.Clear();
+        for (int m = 1; m <= 12; m++)
+        {
+            int monthNum = m;
+            var btn = new Button
+            {
+                Style = (Style)FindResource("SoftPillButton"),
+                Content = PersianCalendarEngine.PersianMonths[m],
+                Margin = new Thickness(4),
+                FontSize = 12.5,
+                Tag = (_pickerYear == _viewYear && m == _viewMonth) ? "Active" : null
+            };
+            btn.Click += (_, _) =>
+            {
+                _viewYear = _pickerYear;
+                _viewMonth = monthNum;
+                ToggleMonthPicker(false);
+                RenderMonthGrid();
+            };
+            PickerMonthsGrid.Children.Add(btn);
+        }
+    }
+
+    private void OnPickerPrevYear(object sender, RoutedEventArgs e)
+    {
+        _pickerYear = Math.Max(1300, _pickerYear - 1);
+        RenderQuickPicker();
+    }
+
+    private void OnPickerNextYear(object sender, RoutedEventArgs e)
+    {
+        _pickerYear = Math.Min(1500, _pickerYear + 1);
+        RenderQuickPicker();
+    }
+
+    // ==================== COLLAPSIBLE SIDE EVENTS CARD ====================
+
+    private void ShowSideCard(DateOnly date)
+    {
+        PopulateSideCard(date);
+
+        if (!_isSideOpen)
+        {
+            _isSideOpen = true;
+            SideCardBorder.Visibility = Visibility.Visible;
+            SideCardBorder.IsHitTestVisible = true;
+
+            var slide = new DoubleAnimation(-26, 0, TimeSpan.FromMilliseconds(220))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180));
+            SideCardTranslate.BeginAnimation(TranslateTransform.XProperty, slide);
+            SideCardBorder.BeginAnimation(OpacityProperty, fade);
+        }
+    }
+
+    private void HideSideCard()
+    {
+        if (!_isSideOpen) return;
+        _isSideOpen = false;
+        SideCardBorder.IsHitTestVisible = false;
+
+        var slide = new DoubleAnimation(0, -20, TimeSpan.FromMilliseconds(150))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+        };
+        var fade = new DoubleAnimation(SideCardBorder.Opacity, 0, TimeSpan.FromMilliseconds(140));
+        fade.Completed += (_, _) =>
+        {
+            if (!_isSideOpen)
+                SideCardBorder.Visibility = Visibility.Collapsed;
+        };
+        SideCardTranslate.BeginAnimation(TranslateTransform.XProperty, slide);
+        SideCardBorder.BeginAnimation(OpacityProperty, fade);
+    }
+
+    private void OnCloseSideCard(object sender, RoutedEventArgs e)
+    {
+        HideSideCard();
+        RenderMonthGrid();
+    }
+
+    private void PopulateSideCard(DateOnly date)
+    {
+        ShamsiDate s = _calendar.ToShamsi(date);
+        HijriDate h = _calendar.ToHijri(date, _settings.Current.HijriDayOffset);
+        var dayEvents = _events.GetEventsForDate(
+            date,
+            _settings.Current.HijriDayOffset,
+            _settings.Current.ShowAncientEvents,
+            _settings.Current.ShowInternationalEvents);
+
+        bool isFriday = date.DayOfWeek == DayOfWeek.Friday;
+        bool isOfficialHoliday = dayEvents.Any(ev => ev.IsHoliday);
+
+        SideDayNumberText.Text = PersianCalendarEngine.ToPersianDigits(s.Day);
+        SideMonthYearText.Text = $"{PersianCalendarEngine.PersianMonths[s.Month]} {PersianCalendarEngine.ToPersianDigits(s.Year)}";
+        SideWeekdayText.Text = PersianCalendarEngine.GetPersianWeekday(date.DayOfWeek);
+
+        if (isOfficialHoliday || isFriday)
+        {
+            SideDayBadge.SetResourceReference(Border.BackgroundProperty, "HolidaySoftBrush");
+            SideDayBadge.SetResourceReference(Border.BorderBrushProperty, "HolidayTextBrush");
+            SideDayNumberText.SetResourceReference(TextBlock.ForegroundProperty, "HolidayTextBrush");
+        }
+        else
+        {
+            SideDayBadge.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
+            SideDayBadge.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+            SideDayNumberText.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+        }
+
+        SideHolidayPill.Visibility = isOfficialHoliday ? Visibility.Visible : Visibility.Collapsed;
+
+        // Relative info + day of year
+        DateOnly today = _clock.GetIranToday();
+        int diffDays = date.DayNumber - today.DayNumber;
+        string rel = diffDays switch
+        {
+            0 => "امروز",
+            1 => "فردا",
+            -1 => "دیروز",
+            > 1 => $"{PersianCalendarEngine.ToPersianDigits(diffDays)} روز دیگر",
+            _ => $"{PersianCalendarEngine.ToPersianDigits(-diffDays)} روز پیش"
+        };
+        int dayOfYear = _calendar.GetDayOfShamsiYear(s);
+        int yearDays = _calendar.GetDaysInShamsiYear(s.Year);
+        SideRelativeInfoText.Text = $"{rel}  •  روز {PersianCalendarEngine.ToPersianDigits(dayOfYear)} از {PersianCalendarEngine.ToPersianDigits(yearDays)}";
+
+        // Equivalents
+        SideShamsiNumText.Text = _calendar.FormatShamsiNumeric(s);
+        SideGregText.Text = $"{date.Day} {PersianCalendarEngine.GregorianMonthsShortEnglish[date.Month]} {date.Year}  ({date:yyyy-MM-dd})";
+        SideHijriText.Text = _calendar.FormatHijriLong(h);
+
+        // Events list
+        SideEventsListPanel.Children.Clear();
+        if (dayEvents.Count == 0)
+        {
+            var empty = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(12, 16, 12, 16),
+                Margin = new Thickness(0, 2, 0, 0)
+            };
+            empty.SetResourceReference(Border.BackgroundProperty, "SurfaceBgBrush");
+            var txt = new TextBlock
+            {
+                Text = "مناسبت ثبت‌شده‌ای برای این روز وجود ندارد.",
+                FontSize = 11.5,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap
+            };
+            txt.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+            empty.Child = txt;
+            SideEventsListPanel.Children.Add(empty);
+            return;
+        }
+
+        foreach (CalendarEvent ev in dayEvents)
+        {
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(10, 8, 10, 8),
+                Margin = new Thickness(0, 0, 0, 6),
+                BorderThickness = new Thickness(1)
+            };
+
+            if (ev.IsHoliday)
+            {
+                card.SetResourceReference(Border.BackgroundProperty, "HolidaySoftBrush");
+                card.SetResourceReference(Border.BorderBrushProperty, "HolidayTextBrush");
+            }
+            else
+            {
+                card.SetResourceReference(Border.BackgroundProperty, "SurfaceBgBrush");
+                card.SetResourceReference(Border.BorderBrushProperty, "SubtleBorderBrush");
+            }
+
+            var content = new StackPanel();
+
+            var badge = new Border
+            {
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(6, 1.5, 6, 1.5),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 0, 0, 4)
+            };
+
+            var badgeText = new TextBlock
+            {
+                Text = ev.CategoryLabel,
+                FontSize = 9.5,
+                FontWeight = FontWeights.SemiBold
+            };
+
+            if (ev.IsHoliday)
+            {
+                badge.SetResourceReference(Border.BackgroundProperty, "HolidaySoftBrush");
+                badgeText.SetResourceReference(TextBlock.ForegroundProperty, "HolidayTextBrush");
+            }
+            else if (ev.Type == "AncientIran")
+            {
+                badge.SetResourceReference(Border.BackgroundProperty, "BadgeAncientBgBrush");
+                badgeText.SetResourceReference(TextBlock.ForegroundProperty, "BadgeAncientFgBrush");
+            }
+            else if (ev.Type == "International")
+            {
+                badge.SetResourceReference(Border.BackgroundProperty, "BadgeIntlBgBrush");
+                badgeText.SetResourceReference(TextBlock.ForegroundProperty, "BadgeIntlFgBrush");
+            }
+            else
+            {
+                badge.SetResourceReference(Border.BackgroundProperty, "BadgeIranBgBrush");
+                badgeText.SetResourceReference(TextBlock.ForegroundProperty, "BadgeIranFgBrush");
+            }
+
+            badge.Child = badgeText;
+
+            var title = new TextBlock
+            {
+                Text = ev.Title,
+                FontSize = 11.8,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 18
+            };
+            title.SetResourceReference(TextBlock.ForegroundProperty, ev.IsHoliday ? "HolidayTextBrush" : "TextPrimaryBrush");
+            if (ev.IsHoliday) title.FontWeight = FontWeights.SemiBold;
+
+            content.Children.Add(badge);
+            content.Children.Add(title);
+            card.Child = content;
+            SideEventsListPanel.Children.Add(card);
+        }
+    }
+
+    // ==================== COPY & TOAST ====================
+
+    private void CopyToClipboardWithToast(string text, string label = "کپی شد")
+    {
+        try
+        {
+            Clipboard.SetText(text);
+            ToastText.Text = $"{label}: {text}";
+            AnimateOpacity(ToastBanner, 1, 140);
+            _toastTimer.Stop();
+            _toastTimer.Start();
+        }
+        catch { }
+    }
+
+    private static void AnimateOpacity(UIElement el, double to, int ms)
+    {
+        el.BeginAnimation(OpacityProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(ms)));
+    }
+
+    private void OnCopyTodayClicked(object sender, RoutedEventArgs e)
+    {
+        DateOnly today = _clock.GetIranToday();
+        ShamsiDate s = _calendar.ToShamsi(today);
+        CopyToClipboardWithToast(_calendar.FormatShamsiNumeric(s), "کپی شد");
+    }
+
+    private void OnSideCopyShamsiNum(object sender, RoutedEventArgs e) =>
+        CopyToClipboardWithToast(_calendar.FormatShamsiNumeric(_calendar.ToShamsi(_selectedDate)));
+
+    private void OnSideCopyShamsiLong(object sender, RoutedEventArgs e) =>
+        CopyToClipboardWithToast(_calendar.FormatShamsiShort(_calendar.ToShamsi(_selectedDate)));
+
+    private void OnSideCopyGreg(object sender, RoutedEventArgs e) =>
+        CopyToClipboardWithToast(_calendar.FormatGregorianNumeric(_selectedDate));
+
+    private void OnSideCopyHijri(object sender, RoutedEventArgs e) =>
+        CopyToClipboardWithToast(_calendar.FormatHijriLong(_calendar.ToHijri(_selectedDate, _settings.Current.HijriDayOffset)));
+
+    // ==================== TAB 1: DATE CONVERTER ====================
+
+    private void InitializeDefaultToolInputs(DateOnly today)
+    {
+        ShamsiDate s = _calendar.ToShamsi(today);
+        _suppressInputEvents = true;
+
+        // Converter defaults to today (Shamsi)
+        _convSourceCal = 0;
+        ConvYearBox.Text = PersianCalendarEngine.ToPersianDigits(s.Year);
+        ConvMonthBox.Text = PersianCalendarEngine.ToPersianDigits(s.Month);
+        ConvDayBox.Text = PersianCalendarEngine.ToPersianDigits(s.Day);
+
+        // Age calculator default example (1375/01/01)
+        AgeYearBox.Text = PersianCalendarEngine.ToPersianDigits(1375);
+        AgeMonthBox.Text = PersianCalendarEngine.ToPersianDigits(1);
+        AgeDayBox.Text = PersianCalendarEngine.ToPersianDigits(1);
+
+        // Date diff default: Start of current Shamsi year -> Today
+        DiffStartY.Text = PersianCalendarEngine.ToPersianDigits(s.Year);
+        DiffStartM.Text = PersianCalendarEngine.ToPersianDigits(1);
+        DiffStartD.Text = PersianCalendarEngine.ToPersianDigits(1);
+
+        DiffEndY.Text = PersianCalendarEngine.ToPersianDigits(s.Year);
+        DiffEndM.Text = PersianCalendarEngine.ToPersianDigits(s.Month);
+        DiffEndD.Text = PersianCalendarEngine.ToPersianDigits(s.Day);
+
+        _suppressInputEvents = false;
+        UpdateConverterModeButtons();
+        UpdateAgeDiffModeButtons();
+        RecalculateConverter();
+        RecalculateAge();
+        RecalculateDateDiff();
+    }
+
+    private void UpdateConverterModeButtons()
+    {
+        ConvSrcShamsiBtn.Tag = _convSourceCal == 0 ? "Active" : null;
+        ConvSrcGregBtn.Tag = _convSourceCal == 1 ? "Active" : null;
+        ConvSrcHijriBtn.Tag = _convSourceCal == 2 ? "Active" : null;
+    }
+
+    private void SetConverterSource(int src)
+    {
+        _convSourceCal = src;
+        UpdateConverterModeButtons();
+        DateOnly anchor = _lastConvResult?.Gregorian ?? _clock.GetIranToday();
+        FillConverterFieldsFromDate(anchor);
+        RecalculateConverter();
+    }
+
+    private void FillConverterFieldsFromDate(DateOnly g)
+    {
+        _suppressInputEvents = true;
+        if (_convSourceCal == 0)
+        {
+            ShamsiDate s = _calendar.ToShamsi(g);
+            ConvYearBox.Text = PersianCalendarEngine.ToPersianDigits(s.Year);
+            ConvMonthBox.Text = PersianCalendarEngine.ToPersianDigits(s.Month);
+            ConvDayBox.Text = PersianCalendarEngine.ToPersianDigits(s.Day);
+        }
+        else if (_convSourceCal == 1)
+        {
+            ConvYearBox.Text = g.Year.ToString(CultureInfo.InvariantCulture);
+            ConvMonthBox.Text = g.Month.ToString(CultureInfo.InvariantCulture);
+            ConvDayBox.Text = g.Day.ToString(CultureInfo.InvariantCulture);
+        }
+        else
+        {
+            HijriDate h = _calendar.ToHijri(g, _settings.Current.HijriDayOffset);
+            ConvYearBox.Text = PersianCalendarEngine.ToPersianDigits(h.Year);
+            ConvMonthBox.Text = PersianCalendarEngine.ToPersianDigits(h.Month);
+            ConvDayBox.Text = PersianCalendarEngine.ToPersianDigits(h.Day);
+        }
+        _suppressInputEvents = false;
+    }
+
+    private void OnConvSrcShamsi(object sender, RoutedEventArgs e) => SetConverterSource(0);
+    private void OnConvSrcGreg(object sender, RoutedEventArgs e) => SetConverterSource(1);
+    private void OnConvSrcHijri(object sender, RoutedEventArgs e) => SetConverterSource(2);
+
+    private void OnConvFillToday(object sender, RoutedEventArgs e)
+    {
+        FillConverterFieldsFromDate(_clock.GetIranToday());
+        RecalculateConverter();
+    }
+
+    private void OnConverterInputChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_suppressInputEvents) RecalculateConverter();
+    }
+
+    private void RecalculateConverter()
+    {
+        if (!TryParseInt(ConvYearBox.Text, out int y) ||
+            !TryParseInt(ConvMonthBox.Text, out int m) ||
+            !TryParseInt(ConvDayBox.Text, out int d))
+        {
+            ConvStatusText.Text = "لطفاً سال، ماه و روز معتبر وارد کنید.";
+            ConvStatusText.Visibility = Visibility.Visible;
+            ConvResultsPanel.Opacity = 0.45;
+            return;
+        }
+
+        DateOnly g;
+        bool valid;
+        if (_convSourceCal == 0)
+        {
+            valid = _calendar.TryFromShamsi(y, m, d, out g);
+        }
+        else if (_convSourceCal == 1)
+        {
+            valid = TryBuildGregorian(y, m, d, out g);
+        }
+        else
+        {
+            valid = _calendar.TryFromHijri(y, m, d, _settings.Current.HijriDayOffset, out g);
+        }
+
+        if (!valid)
+        {
+            ConvStatusText.Text = "تاریخ واردشده در این تقویم نامعتبر است.";
+            ConvStatusText.Visibility = Visibility.Visible;
+            ConvResultsPanel.Opacity = 0.45;
+            return;
+        }
+
+        ConvStatusText.Text = "";
+        ConvStatusText.Visibility = Visibility.Collapsed;
+        ConvResultsPanel.Opacity = 1.0;
+
+        DateConversionResult res = _calendar.ConvertFromGregorian(g, _settings.Current.HijriDayOffset);
+        _lastConvResult = res;
+
+        ConvOutShamsiLong.Text = res.ShamsiLong;
+        ConvOutShamsiNum.Text = res.ShamsiNumeric;
+        ConvOutGregLong.Text = $"{res.WeekdayEnglish}, {res.GregorianLong}";
+        ConvOutGregNum.Text = res.GregorianNumeric;
+        ConvOutHijriLong.Text = res.HijriLong;
+        ConvOutHijriNum.Text = res.HijriNumeric;
+        ConvMetaText.Text = $"فصل {res.SeasonName}  •  سال شمسی {(res.IsShamsiLeapYear ? "کبیسه است (۳۶۶ روز)" : "عادی است (۳۶۵ روز)")}";
+    }
+
+    private void OnCopyConvShamsi(object sender, RoutedEventArgs e)
+    {
+        if (_lastConvResult is not null) CopyToClipboardWithToast(_lastConvResult.ShamsiNumeric);
+    }
+
+    private void OnCopyConvGreg(object sender, RoutedEventArgs e)
+    {
+        if (_lastConvResult is not null) CopyToClipboardWithToast(_lastConvResult.GregorianNumeric);
+    }
+
+    private void OnCopyConvHijri(object sender, RoutedEventArgs e)
+    {
+        if (_lastConvResult is not null) CopyToClipboardWithToast(_lastConvResult.HijriLong);
+    }
+
+    // ==================== TAB 2: AGE & DATE DIFFERENCE ====================
+
+    private void UpdateAgeDiffModeButtons()
+    {
+        SubModeAgeBtn.Tag = _ageDiffIsAgeMode ? "Active" : null;
+        SubModeDiffBtn.Tag = !_ageDiffIsAgeMode ? "Active" : null;
+        AgeCalcPanel.Visibility = _ageDiffIsAgeMode ? Visibility.Visible : Visibility.Collapsed;
+        DateDiffPanel.Visibility = !_ageDiffIsAgeMode ? Visibility.Visible : Visibility.Collapsed;
+
+        CalcCalShamsiBtn.Tag = _calcInputIsShamsi ? "Active" : null;
+        CalcCalGregBtn.Tag = !_calcInputIsShamsi ? "Active" : null;
+    }
+
+    private void OnSubModeAge(object sender, RoutedEventArgs e)
+    {
+        _ageDiffIsAgeMode = true;
+        UpdateAgeDiffModeButtons();
+        RecalculateAge();
+    }
+
+    private void OnSubModeDiff(object sender, RoutedEventArgs e)
+    {
+        _ageDiffIsAgeMode = false;
+        UpdateAgeDiffModeButtons();
+        RecalculateDateDiff();
+    }
+
+    private void OnCalcCalShamsi(object sender, RoutedEventArgs e)
+    {
+        if (_calcInputIsShamsi) return;
+        ConvertAgeDiffInputsToCalendar(toShamsi: true);
+    }
+
+    private void OnCalcCalGreg(object sender, RoutedEventArgs e)
+    {
+        if (!_calcInputIsShamsi) return;
+        ConvertAgeDiffInputsToCalendar(toShamsi: false);
+    }
+
+    private void ConvertAgeDiffInputsToCalendar(bool toShamsi)
+    {
+        bool hadAge = TryReadInputDate(AgeYearBox, AgeMonthBox, AgeDayBox, _calcInputIsShamsi, out DateOnly ageD);
+        bool hadS = TryReadInputDate(DiffStartY, DiffStartM, DiffStartD, _calcInputIsShamsi, out DateOnly startD);
+        bool hadE = TryReadInputDate(DiffEndY, DiffEndM, DiffEndD, _calcInputIsShamsi, out DateOnly endD);
+
+        _calcInputIsShamsi = toShamsi;
+        UpdateAgeDiffModeButtons();
+
+        _suppressInputEvents = true;
+        if (hadAge) WriteDateToInputs(ageD, AgeYearBox, AgeMonthBox, AgeDayBox, toShamsi);
+        if (hadS) WriteDateToInputs(startD, DiffStartY, DiffStartM, DiffStartD, toShamsi);
+        if (hadE) WriteDateToInputs(endD, DiffEndY, DiffEndM, DiffEndD, toShamsi);
+        _suppressInputEvents = false;
+
+        RecalculateAge();
+        RecalculateDateDiff();
+    }
+
+    private void OnAgeInputChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_suppressInputEvents) RecalculateAge();
+    }
+
+    private void RecalculateAge()
+    {
+        if (!TryReadInputDate(AgeYearBox, AgeMonthBox, AgeDayBox, _calcInputIsShamsi, out DateOnly birth))
+        {
+            AgeErrorText.Text = "تاریخ تولد معتبر وارد کنید.";
+            AgeErrorText.Visibility = Visibility.Visible;
+            AgeResultPanel.Opacity = 0.4;
+            return;
+        }
+
+        DateOnly today = _clock.GetIranToday();
+        if (birth > today)
+        {
+            AgeErrorText.Text = "تاریخ تولد نمی‌تواند در آینده باشد.";
+            AgeErrorText.Visibility = Visibility.Visible;
+            AgeResultPanel.Opacity = 0.4;
+            return;
+        }
+
+        AgeErrorText.Text = "";
+        AgeErrorText.Visibility = Visibility.Collapsed;
+        AgeResultPanel.Opacity = 1.0;
+
+        AgeResult r = _calendar.CalculateAge(birth, today);
+        AgeHeroText.Text =
+            $"{PersianCalendarEngine.ToPersianDigits(r.Years)} سال و {PersianCalendarEngine.ToPersianDigits(r.Months)} ماه و {PersianCalendarEngine.ToPersianDigits(r.Days)} روز";
+        AgeTotalDaysText.Text = PersianCalendarEngine.ToPersianDigits(r.TotalDays.ToString("N0", CultureInfo.InvariantCulture));
+        AgeTotalMonthsText.Text = PersianCalendarEngine.ToPersianDigits(r.TotalMonths.ToString("N0", CultureInfo.InvariantCulture));
+        AgeNextBdayDaysText.Text = PersianCalendarEngine.ToPersianDigits(r.DaysUntilNextBirthday);
+        AgeBirthWeekdayText.Text = r.BirthWeekdayPersian;
+        AgeNextBdayFullText.Text = $"{r.NextBirthdayWeekdayPersian}، {r.NextBirthdayShamsi}";
+        AgeZodiacText.Text = $"{r.BirthSeason}  •  {r.PersianZodiac}";
+    }
+
+    private void OnDiffInputChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_suppressInputEvents) RecalculateDateDiff();
+    }
+
+    private void OnDiffStartToday(object sender, RoutedEventArgs e)
+    {
+        _suppressInputEvents = true;
+        WriteDateToInputs(_clock.GetIranToday(), DiffStartY, DiffStartM, DiffStartD, _calcInputIsShamsi);
+        _suppressInputEvents = false;
+        RecalculateDateDiff();
+    }
+
+    private void OnDiffEndToday(object sender, RoutedEventArgs e)
+    {
+        _suppressInputEvents = true;
+        WriteDateToInputs(_clock.GetIranToday(), DiffEndY, DiffEndM, DiffEndD, _calcInputIsShamsi);
+        _suppressInputEvents = false;
+        RecalculateDateDiff();
+    }
+
+    private void RecalculateDateDiff()
+    {
+        bool okS = TryReadInputDate(DiffStartY, DiffStartM, DiffStartD, _calcInputIsShamsi, out DateOnly start);
+        bool okE = TryReadInputDate(DiffEndY, DiffEndM, DiffEndD, _calcInputIsShamsi, out DateOnly end);
+
+        if (!okS || !okE)
+        {
+            DiffErrorText.Text = "هر دو تاریخ باید معتبر باشند.";
+            DiffErrorText.Visibility = Visibility.Visible;
+            DiffResultPanel.Opacity = 0.4;
+            return;
+        }
+
+        DiffErrorText.Text = "";
+        DiffErrorText.Visibility = Visibility.Collapsed;
+        DiffResultPanel.Opacity = 1.0;
+
+        DateDiffResult r = _calendar.CalculateDifference(start, end, _events, _settings.Current.HijriDayOffset);
+        string dir = r.IsReversed ? " (معکوس)" : "";
+        DiffHeroText.Text =
+            $"{PersianCalendarEngine.ToPersianDigits(r.Years)} سال، {PersianCalendarEngine.ToPersianDigits(r.Months)} ماه و {PersianCalendarEngine.ToPersianDigits(r.Days)} روز{dir}";
+        DiffTotalDaysText.Text = $"{PersianCalendarEngine.ToPersianDigits(r.TotalDays.ToString("N0", CultureInfo.InvariantCulture))} روز";
+        DiffWeeksText.Text = $"{PersianCalendarEngine.ToPersianDigits(r.Weeks)} هفته و {PersianCalendarEngine.ToPersianDigits(r.RemainderDays)} روز";
+        int totalOff = r.FridaysCount + r.OfficialHolidaysCount;
+        DiffHolidaysText.Text = $"{PersianCalendarEngine.ToPersianDigits(totalOff)} روز ({PersianCalendarEngine.ToPersianDigits(r.FridaysCount)} جمعه)";
+        DiffWorkDaysText.Text = $"{PersianCalendarEngine.ToPersianDigits(r.WorkingDaysEstimate.ToString("N0", CultureInfo.InvariantCulture))} روز";
+    }
+
+    private bool TryReadInputDate(TextBox yBox, TextBox mBox, TextBox dBox, bool isShamsi, out DateOnly date)
+    {
+        date = default;
+        if (!TryParseInt(yBox.Text, out int y) || !TryParseInt(mBox.Text, out int m) || !TryParseInt(dBox.Text, out int d))
+            return false;
+        return isShamsi ? _calendar.TryFromShamsi(y, m, d, out date) : TryBuildGregorian(y, m, d, out date);
+    }
+
+    private void WriteDateToInputs(DateOnly date, TextBox yBox, TextBox mBox, TextBox dBox, bool asShamsi)
+    {
+        if (asShamsi)
+        {
+            ShamsiDate s = _calendar.ToShamsi(date);
+            yBox.Text = PersianCalendarEngine.ToPersianDigits(s.Year);
+            mBox.Text = PersianCalendarEngine.ToPersianDigits(s.Month);
+            dBox.Text = PersianCalendarEngine.ToPersianDigits(s.Day);
+        }
+        else
+        {
+            yBox.Text = date.Year.ToString(CultureInfo.InvariantCulture);
+            mBox.Text = date.Month.ToString(CultureInfo.InvariantCulture);
+            dBox.Text = date.Day.ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
+    private static bool TryParseInt(string text, out int value)
+    {
+        string clean = PersianCalendarEngine.ToEnglishDigits(text.Trim());
+        return int.TryParse(clean, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+    }
+
+    private static bool TryBuildGregorian(int y, int m, int d, out DateOnly result)
+    {
+        result = default;
+        if (y is < 1 or > 9999 || m is < 1 or > 12) return false;
+        if (d < 1 || d > DateTime.DaysInMonth(y, m)) return false;
+        result = new DateOnly(y, m, d);
+        return true;
+    }
+
+    // ==================== TAB 3: SETTINGS & HOTKEY RECORDER ====================
+
+    public void SyncSettingsControls()
+    {
+        AppSettings s = _settings.Current;
+
+        ThemeAutoBtn.Tag = s.ThemeMode == WinGahThemeMode.AutoSeason ? "Active" : null;
+        ThemeGlassBtn.Tag = s.ThemeMode == WinGahThemeMode.WindowsGlass ? "Active" : null;
+        ThemeSpringBtn.Tag = s.ThemeMode == WinGahThemeMode.Spring ? "Active" : null;
+        ThemeSummerBtn.Tag = s.ThemeMode == WinGahThemeMode.Summer ? "Active" : null;
+        ThemeAutumnBtn.Tag = s.ThemeMode == WinGahThemeMode.Autumn ? "Active" : null;
+        ThemeWinterBtn.Tag = s.ThemeMode == WinGahThemeMode.Winter ? "Active" : null;
+
+        AppearSysBtn.Tag = s.BaseAppearance == BaseAppearance.System ? "Active" : null;
+        AppearDarkBtn.Tag = s.BaseAppearance == BaseAppearance.Dark ? "Active" : null;
+        AppearLightBtn.Tag = s.BaseAppearance == BaseAppearance.Light ? "Active" : null;
+
+        EffectsToggle.IsChecked = s.EnableSeasonalEffects;
+        TaskbarWidgetToggle.IsChecked = s.ShowTaskbarWidget;
+        TaskbarSecondsToggle.IsChecked = s.ShowSecondsOnTaskbar;
+
+        FmtNumericBtn.Tag = s.TaskbarDateFormat == TaskbarDateFormat.NumericSlash ? "Active" : null;
+        FmtShortBtn.Tag = s.TaskbarDateFormat == TaskbarDateFormat.ShortPersian ? "Active" : null;
+        FmtWeekdayBtn.Tag = s.TaskbarDateFormat == TaskbarDateFormat.WeekdayAndShort ? "Active" : null;
+        TaskbarOffsetText.Text = $"{s.TaskbarHorizontalOffset} px";
+
+        HotkeyEnabledToggle.IsChecked = s.HotkeyEnabled;
+        HotkeyCurrentText.Text = s.HotkeyEnabled
+            ? GlobalHotkeyService.FormatShortcut(s.HotkeyModifiers, s.HotkeyVirtualKey)
+            : "غیرفعال";
+
+        StartupToggle.IsChecked = s.StartWithWindows;
+        AncientEventsToggle.IsChecked = s.ShowAncientEvents;
+        IntlEventsToggle.IsChecked = s.ShowInternationalEvents;
+
+        string sign = s.HijriDayOffset > 0 ? "+" : (s.HijriDayOffset < 0 ? "−" : "");
+        HijriOffsetText.Text = $"{sign}{PersianCalendarEngine.ToPersianDigits(Math.Abs(s.HijriDayOffset))} روز";
+    }
+
+    private void SaveAndNotifySettings(bool rerenderCalendar = false)
+    {
+        _settings.Save();
+        SyncSettingsControls();
+        SettingsChanged?.Invoke();
+        ApplySeasonalEffectConfig();
+        if (rerenderCalendar)
+        {
+            RefreshLiveClock();
+            RenderMonthGrid();
+            if (_isSideOpen) PopulateSideCard(_selectedDate);
+        }
+    }
+
+    private void OnSelectThemeAuto(object s, RoutedEventArgs e) { _settings.Current.ThemeMode = WinGahThemeMode.AutoSeason; SaveAndNotifySettings(); }
+    private void OnSelectThemeGlass(object s, RoutedEventArgs e) { _settings.Current.ThemeMode = WinGahThemeMode.WindowsGlass; SaveAndNotifySettings(); }
+    private void OnSelectThemeSpring(object s, RoutedEventArgs e) { _settings.Current.ThemeMode = WinGahThemeMode.Spring; SaveAndNotifySettings(); }
+    private void OnSelectThemeSummer(object s, RoutedEventArgs e) { _settings.Current.ThemeMode = WinGahThemeMode.Summer; SaveAndNotifySettings(); }
+    private void OnSelectThemeAutumn(object s, RoutedEventArgs e) { _settings.Current.ThemeMode = WinGahThemeMode.Autumn; SaveAndNotifySettings(); }
+    private void OnSelectThemeWinter(object s, RoutedEventArgs e) { _settings.Current.ThemeMode = WinGahThemeMode.Winter; SaveAndNotifySettings(); }
+
+    private void OnSelectAppearSystem(object s, RoutedEventArgs e) { _settings.Current.BaseAppearance = BaseAppearance.System; SaveAndNotifySettings(); }
+    private void OnSelectAppearDark(object s, RoutedEventArgs e) { _settings.Current.BaseAppearance = BaseAppearance.Dark; SaveAndNotifySettings(); }
+    private void OnSelectAppearLight(object s, RoutedEventArgs e) { _settings.Current.BaseAppearance = BaseAppearance.Light; SaveAndNotifySettings(); }
+
+    private void OnSelectFmtNumeric(object s, RoutedEventArgs e) { _settings.Current.TaskbarDateFormat = TaskbarDateFormat.NumericSlash; SaveAndNotifySettings(); }
+    private void OnSelectFmtShort(object s, RoutedEventArgs e) { _settings.Current.TaskbarDateFormat = TaskbarDateFormat.ShortPersian; SaveAndNotifySettings(); }
+    private void OnSelectFmtWeekday(object s, RoutedEventArgs e) { _settings.Current.TaskbarDateFormat = TaskbarDateFormat.WeekdayAndShort; SaveAndNotifySettings(); }
+
+    private void OnOffsetMinus(object s, RoutedEventArgs e)
+    {
+        _settings.Current.TaskbarHorizontalOffset = Math.Max(0, _settings.Current.TaskbarHorizontalOffset - 4);
+        SaveAndNotifySettings();
+    }
+
+    private void OnOffsetPlus(object s, RoutedEventArgs e)
+    {
+        _settings.Current.TaskbarHorizontalOffset = Math.Min(160, _settings.Current.TaskbarHorizontalOffset + 4);
+        SaveAndNotifySettings();
+    }
+
+    private void OnHijriMinus(object s, RoutedEventArgs e)
+    {
+        _settings.Current.HijriDayOffset = Math.Max(-2, _settings.Current.HijriDayOffset - 1);
+        SaveAndNotifySettings(rerenderCalendar: true);
+    }
+
+    private void OnHijriPlus(object s, RoutedEventArgs e)
+    {
+        _settings.Current.HijriDayOffset = Math.Min(2, _settings.Current.HijriDayOffset + 1);
+        SaveAndNotifySettings(rerenderCalendar: true);
+    }
+
+    private void OnSettingToggled(object sender, RoutedEventArgs e)
+    {
+        AppSettings s = _settings.Current;
+        s.EnableSeasonalEffects = EffectsToggle.IsChecked == true;
+        s.ShowTaskbarWidget = TaskbarWidgetToggle.IsChecked == true;
+        s.ShowSecondsOnTaskbar = TaskbarSecondsToggle.IsChecked == true;
+        s.ShowAncientEvents = AncientEventsToggle.IsChecked == true;
+        s.ShowInternationalEvents = IntlEventsToggle.IsChecked == true;
+
+        bool newHotkeyEnabled = HotkeyEnabledToggle.IsChecked == true;
+        if (newHotkeyEnabled != s.HotkeyEnabled)
+        {
+            s.HotkeyEnabled = newHotkeyEnabled;
+            var res = _hotkey.TryApply(s.HotkeyEnabled, s.HotkeyModifiers, s.HotkeyVirtualKey);
+            HotkeyStatusText.Text = res.Message;
+            HotkeyStatusText.SetResourceReference(TextBlock.ForegroundProperty, res.Success ? "AccentBrush" : "HolidayTextBrush");
+        }
+
+        SaveAndNotifySettings(rerenderCalendar: true);
+    }
+
+    private void OnStartupToggled(object sender, RoutedEventArgs e)
+    {
+        bool want = StartupToggle.IsChecked == true;
+        bool ok = _settings.SetStartWithWindows(want);
+        if (!ok)
+        {
+            StartupToggle.IsChecked = _settings.Current.StartWithWindows;
+        }
+        SettingsChanged?.Invoke();
+    }
+
+    private void OnRecordHotkeyClicked(object sender, RoutedEventArgs e)
+    {
+        _isRecordingHotkey = !_isRecordingHotkey;
+        UpdateRecordingVisual();
+    }
+
+    private void UpdateRecordingVisual()
+    {
+        if (_isRecordingHotkey)
+        {
+            RecordHotkeyBtn.Content = "لغو";
+            RecordHotkeyBtn.Tag = "Active";
+            HotkeyDisplayPill.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+            HotkeyCurrentText.Text = "کلیدها را بزنید...";
+            HotkeyStatusText.Text = "یک ترکیب ایمن مثل Ctrl + Alt + G فشار دهید (Esc برای لغو).";
+            HotkeyStatusText.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+        }
+        else
+        {
+            RecordHotkeyBtn.Content = "تغییر";
+            RecordHotkeyBtn.Tag = null;
+            HotkeyDisplayPill.SetResourceReference(Border.BorderBrushProperty, "SubtleBorderBrush");
+            HotkeyCurrentText.Text = _settings.Current.HotkeyEnabled
+                ? GlobalHotkeyService.FormatShortcut(_settings.Current.HotkeyModifiers, _settings.Current.HotkeyVirtualKey)
+                : "غیرفعال";
+        }
+    }
+
+    private void OnResetHotkeyClicked(object sender, RoutedEventArgs e)
+    {
+        _isRecordingHotkey = false;
+        _settings.Current.HotkeyEnabled = true;
+        var res = _hotkey.TryApply(true, NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT, 0x47);
+        if (res.Success)
+        {
+            _settings.Current.HotkeyModifiers = _hotkey.CurrentModifiers;
+            _settings.Current.HotkeyVirtualKey = _hotkey.CurrentVirtualKey;
+            _settings.Save();
+        }
+        HotkeyStatusText.Text = res.Message;
+        HotkeyStatusText.SetResourceReference(TextBlock.ForegroundProperty, res.Success ? "AccentBrush" : "HolidayTextBrush");
+        SyncSettingsControls();
+        UpdateRecordingVisual();
+    }
+
+    private void OnOpenTelegramClicked(object sender, RoutedEventArgs e)
+    {
+        OpenExternalUrl("https://t.me/SirLotfi");
+    }
+
+    private void OnOpenGitHubClicked(object sender, RoutedEventArgs e)
+    {
+        OpenExternalUrl("https://github.com/MohammadHosseinLotfi/WinGah");
+    }
+
+    private static void OpenExternalUrl(string url)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(url)
+            {
+                UseShellExecute = true
+            });
+        }
+        catch { }
+    }
+
+    private void OnExitAppClicked(object sender, RoutedEventArgs e)
+    {
+        ExitRequested?.Invoke();
+    }
+
+    // ==================== KEYBOARD HANDLING ====================
+
+    private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_isRecordingHotkey)
+        {
+            e.Handled = true;
+            Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+
+            if (key == Key.Escape)
+            {
+                _isRecordingHotkey = false;
+                UpdateRecordingVisual();
+                return;
+            }
+
+            // Ignore bare modifier presses while user holds them down
+            if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt
+                or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin)
+            {
+                return;
+            }
+
+            uint mods = GlobalHotkeyService.ToWin32Modifiers(Keyboard.Modifiers);
+            uint vk = (uint)KeyInterop.VirtualKeyFromKey(key);
+
+            HotkeyRegistrationResult result = _hotkey.TryApply(true, mods, vk);
+            _isRecordingHotkey = false;
+
+            if (result.Success)
+            {
+                _settings.Current.HotkeyEnabled = true;
+                _settings.Current.HotkeyModifiers = _hotkey.CurrentModifiers;
+                _settings.Current.HotkeyVirtualKey = _hotkey.CurrentVirtualKey;
+                _settings.Save();
+            }
+
+            HotkeyStatusText.Text = result.Message;
+            HotkeyStatusText.SetResourceReference(TextBlock.ForegroundProperty, result.Success ? "AccentBrush" : "HolidayTextBrush");
+            SyncSettingsControls();
+            UpdateRecordingVisual();
+            return;
+        }
+
+        if (e.Key == Key.Escape)
+        {
+            if (_isMonthPickerOpen)
+            {
+                ToggleMonthPicker(false);
+            }
+            else if (_isSideOpen)
+            {
+                HideSideCard();
+                RenderMonthGrid();
+            }
+            else
+            {
+                CloseFlyout();
+            }
+            e.Handled = true;
+            return;
+        }
+
+        // Calendar quick keyboard navigation when not typing in a TextBox
+        if (_activeTab == 0 && Keyboard.FocusedElement is not TextBox && !_isMonthPickerOpen)
+        {
+            switch (e.Key)
+            {
+                case Key.Left:
+                    NavigateSelectedDay(1); // RTL: Left arrow moves forward 1 day
+                    e.Handled = true;
+                    break;
+                case Key.Right:
+                    NavigateSelectedDay(-1);
+                    e.Handled = true;
+                    break;
+                case Key.Down:
+                    NavigateSelectedDay(7);
+                    e.Handled = true;
+                    break;
+                case Key.Up:
+                    NavigateSelectedDay(-7);
+                    e.Handled = true;
+                    break;
+                case Key.Home:
+                case Key.T:
+                    OnGoTodayClicked(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    break;
+            }
+        }
+    }
+
+    private void NavigateSelectedDay(int deltaDays)
+    {
+        _selectedDate = _selectedDate.AddDays(deltaDays);
+        ShamsiDate s = _calendar.ToShamsi(_selectedDate);
+        _viewYear = s.Year;
+        _viewMonth = s.Month;
+        ShowSideCard(_selectedDate);
+        RenderMonthGrid();
+    }
+}
