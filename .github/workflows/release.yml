@@ -1,0 +1,210 @@
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build & publish (e.g. v1.2.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build Portable & Standalone (win-x64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve and validate release tag
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $tag = if ($env:EVENT_NAME -eq 'workflow_dispatch') { $env:INPUT_TAG.Trim() } else { $env:REF_NAME.Trim() }
+          if ($tag -notmatch '^v(\d+\.\d+\.\d+)(-[0-9A-Za-z.-]+)?$') {
+            throw "Invalid release tag '$tag'. Expected format: vMAJOR.MINOR.PATCH (e.g. v1.2.0)."
+          }
+
+          $version = $Matches[1]
+          $isPrerelease = [bool]$Matches[2]
+
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "is_prerelease=$($isPrerelease.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          Write-Host "Release Tag     : $tag"
+          Write-Host "Assembly Version: $version"
+          Write-Host "Prerelease      : $isPrerelease"
+
+      - name: Setup .NET 9 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Publish Portable x64 binary
+        run: |
+          dotnet publish "src\WinGah\WinGah.csproj" `
+            -c Release `
+            -r win-x64 `
+            --self-contained false `
+            -p:Version=${{ steps.meta.outputs.version }} `
+            -p:PublishSingleFile=true `
+            -p:EnableSingleFileAnalyzer=false `
+            -p:_RequiresILLinkPack=false `
+            -p:DebugType=none `
+            -p:DebugSymbols=false `
+            -o "publish\portable"
+          if ($LASTEXITCODE -ne 0) { throw "Portable publish failed ($LASTEXITCODE)." }
+
+      - name: Publish Standalone x64 binary
+        run: |
+          dotnet publish "src\WinGah\WinGah.csproj" `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:Version=${{ steps.meta.outputs.version }} `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=none `
+            -p:DebugSymbols=false `
+            -o "publish\standalone"
+          if ($LASTEXITCODE -ne 0) { throw "Standalone publish failed ($LASTEXITCODE)." }
+
+      - name: Verify binaries, compute SHA-256, and generate release notes
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $tag = $env:TAG
+          $ver = $env:VERSION
+
+          New-Item -ItemType Directory -Force -Path "publish\release" | Out-Null
+
+          $portableName = "WinGah-$tag-Portable-x64.exe"
+          $standaloneName = "WinGah-$tag-Standalone-x64.exe"
+          $portablePath = Join-Path "publish\release" $portableName
+          $standalonePath = Join-Path "publish\release" $standaloneName
+
+          Copy-Item -Force "publish\portable\WinGah.exe" $portablePath
+          Copy-Item -Force "publish\standalone\WinGah.exe" $standalonePath
+
+          function Assert-ValidPeExe([string]$path, [long]$minBytes, [long]$maxBytes) {
+            if (-not (Test-Path $path)) { throw "Missing artifact: $path" }
+            $fi = Get-Item $path
+            if ($fi.Length -lt $minBytes -or $fi.Length -gt $maxBytes) {
+              throw "Unexpected file size for $($fi.Name): $($fi.Length) bytes (expected $minBytes..$maxBytes)."
+            }
+            $bytes = [System.IO.File]::ReadAllBytes($path)
+            if ($bytes.Length -lt 2 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+              throw "Invalid PE header (missing MZ signature) in $($fi.Name)."
+            }
+            Write-Host "[OK] $($fi.Name) — $($fi.Length) bytes (valid PE)"
+          }
+
+          Assert-ValidPeExe $portablePath 100000 10000000
+          Assert-ValidPeExe $standalonePath 30000000 150000000
+
+          $pSizeKb = [math]::Round((Get-Item $portablePath).Length / 1KB, 0)
+          $sSizeMb = [math]::Round((Get-Item $standalonePath).Length / 1MB, 1)
+
+          $pHash = (Get-FileHash $portablePath -Algorithm SHA256).Hash
+          $sHash = (Get-FileHash $standalonePath -Algorithm SHA256).Hash
+
+          $customNotesPath = ".github\release-notes\$tag.md"
+          if (Test-Path $customNotesPath) {
+            $bodyTop = (Get-Content -Raw -Path $customNotesPath -Encoding utf8).Trim()
+          } else {
+            $prevTag = (git tag --sort=-v:refname | Where-Object { $_ -ne $tag } | Select-Object -First 1)
+            $commits = if ($prevTag) {
+              git log "$prevTag..HEAD" --pretty=format:"- %s"
+            } else {
+              git log -n 10 --pretty=format:"- %s"
+            }
+            $commitText = ($commits -join "`n").Trim()
+            if (-not $commitText) { $commitText = "- بهبودها و رفع خطاهای نسخه جدید" }
+            $bodyTop = "## تغییرات نسخه $ver (WinGah $tag)`n`n$commitText"
+          }
+
+          $bt = [char]96
+          $fence = "$bt$bt$bt"
+          $lines = @(
+            $bodyTop,
+            "",
+            "---",
+            "",
+            "### کدام فایل را دانلود کنم؟",
+            "",
+            "| فایل | حجم | مناسب برای |",
+            "| :--- | :---: | :--- |",
+            "| **$bt$standaloneName$bt** | ~$sSizeMb MB | **پیشنهادی برای عموم:** بدون نیاز به نصب هیچ پیش‌نیازی؛ دانلود کن و اجرا کن. |",
+            "| **$bt$portableName$bt** | ~$pSizeKb KB | **فوق‌کم‌حجم:** اگر $bt.NET 9 Desktop Runtime$bt روی ویندوزت نصب است. |",
+            "",
+            "### SHA-256 Checksums",
+            "${fence}text",
+            "$portableName    $pHash",
+            "$standaloneName  $sHash",
+            $fence
+          )
+
+          $notesFullPath = Join-Path (Get-Location) "publish\release\release_notes.md"
+          [System.IO.File]::WriteAllText($notesFullPath, ($lines -join "`n"), [System.Text.UTF8Encoding]::new($false))
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          $tag = $env:TAG
+          $portablePath = "publish\release\WinGah-$tag-Portable-x64.exe"
+          $standalonePath = "publish\release\WinGah-$tag-Standalone-x64.exe"
+          $notesPath = "publish\release\release_notes.md"
+
+          $ErrorActionPreference = 'Continue'
+          gh release view $tag --json tagName *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = 'Stop'
+
+          if ($exists) {
+            Write-Host "Release $tag already exists — updating assets and notes..."
+            gh release upload $tag $portablePath $standalonePath --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed ($LASTEXITCODE)." }
+            gh release edit $tag --title "WinGah $tag" --notes-file $notesPath
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed ($LASTEXITCODE)." }
+          } else {
+            $argsList = @(
+              "release", "create", $tag,
+              $portablePath, $standalonePath,
+              "--target", $env:TARGET_SHA,
+              "--title", "WinGah $tag",
+              "--notes-file", $notesPath
+            )
+            if ($env:IS_PRERELEASE -eq "true") {
+              $argsList += "--prerelease"
+            } else {
+              $argsList += "--latest"
+            }
+            & gh @argsList
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed ($LASTEXITCODE)." }
+          }
