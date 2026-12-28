@@ -30,8 +30,10 @@ public partial class App : Application
     private UpdateService _updates = null!;
     private SearchService _search = null!;
     private QuietModeService _quietMode = null!;
+    private PrayerTimesService _prayers = null!;
 
     private readonly Queue<(DateNoteItem Note, ShamsiDate Date)> _pendingReminderToasts = new();
+    private readonly Queue<(DueAdhanAlert Alert, ShamsiDate Date)> _pendingAdhanToasts = new();
     private bool _isReminderToastShowing;
 
     private TaskbarClockWindow _taskbarWindow = null!;
@@ -87,6 +89,7 @@ public partial class App : Application
         _updates = new UpdateService();
         _search = new SearchService(_calendar, _events, _notes);
         _quietMode = new QuietModeService();
+        _prayers = new PrayerTimesService();
 
         // Apply initial theme
         DateOnly today = _clock.GetIranToday();
@@ -111,7 +114,7 @@ public partial class App : Application
 
         // Create windows
         _taskbarWindow = new TaskbarClockWindow();
-        _flyoutWindow = new CalendarFlyoutWindow(_clock, _calendar, _events, _notes, _settings, _themes, _hotkey, _updates, _search, _quietMode);
+        _flyoutWindow = new CalendarFlyoutWindow(_clock, _calendar, _events, _notes, _settings, _themes, _hotkey, _updates, _search, _quietMode, _prayers);
         _trayMenu = new TrayMenuWindow();
         _reminderToast = new ReminderToastWindow();
         _updateToast = new UpdateToastWindow();
@@ -354,6 +357,20 @@ public partial class App : Application
                 ShowNextQueuedReminderIfIdle();
             }
         }
+
+        // Check optional Adhan alert (100% offline, respects Quiet Mode / DND!)
+        DueAdhanAlert? dueAdhan = _prayers.CheckDueAdhan(DateTime.UtcNow, _settings.Current);
+        if (dueAdhan is not null)
+        {
+            QuietModeState q = _quietMode.Evaluate(_settings.Current, DateTime.UtcNow, iranNow, out bool expired);
+            if (expired) _settings.Save();
+
+            if (!q.IsActive)
+            {
+                _pendingAdhanToasts.Enqueue((dueAdhan, _calendar.ToShamsi(dueAdhan.LocalDate)));
+                ShowNextQueuedReminderIfIdle();
+            }
+        }
     }
 
     private void SyncTaskbarWidgetPlacement()
@@ -439,7 +456,7 @@ public partial class App : Application
 
     private void ShowNextQueuedReminderIfIdle()
     {
-        if (_isReminderToastShowing || _pendingReminderToasts.Count == 0) return;
+        if (_isReminderToastShowing || (_pendingReminderToasts.Count == 0 && _pendingAdhanToasts.Count == 0)) return;
 
         // Re-check Quiet Mode before popping a queued toast (in case user enabled DND while toast #1 was open)
         QuietModeState q = _quietMode.Evaluate(_settings.Current, DateTime.UtcNow, _clock.GetIranNow(), out bool expired);
@@ -454,6 +471,7 @@ public partial class App : Application
                 if (_notes.ContainsItem(n.Id) && !n.IsCompletedForDate(d))
                     deferred.Add(n);
             }
+            _pendingAdhanToasts.Clear();
             if (deferred.Count > 0)
                 _notes.MarkItemsAsMissedUnread(deferred);
             return;
@@ -468,6 +486,13 @@ public partial class App : Application
             _isReminderToastShowing = true;
             _reminderToast.ShowReminder(note, date, _calendar, _settings.Current.EnableReminderSound);
             return;
+        }
+
+        if (_pendingAdhanToasts.Count > 0)
+        {
+            var (adhan, date) = _pendingAdhanToasts.Dequeue();
+            _isReminderToastShowing = true;
+            _reminderToast.ShowAdhan(adhan, date, _calendar, _settings.Current.EnableAdhanSound);
         }
     }
 

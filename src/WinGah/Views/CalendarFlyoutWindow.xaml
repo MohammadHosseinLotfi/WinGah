@@ -312,6 +312,41 @@
                                 </Grid>
                             </Border>
 
+                            <!-- COMPACT 1-LINE NEXT PRAYER STRIP (Only shown when Prayer Times is enabled; 1-click expands today's full schedule!) -->
+                            <Button x:Name="MainPrayerStripBtn"
+                                    DockPanel.Dock="Top"
+                                    Style="{StaticResource SoftPillButton}"
+                                    Margin="0,0,0,9"
+                                    Padding="10,5"
+                                    HorizontalContentAlignment="Stretch"
+                                    ToolTip="کلیک برای مشاهده اوقات شرعی کامل امروز"
+                                    Click="OnMainPrayerStripClicked">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Path Width="11.5" Height="11.5" Stretch="Uniform" Margin="0,0,6,0"
+                                              Fill="{DynamicResource AccentBrush}"
+                                              Data="M12.5,2.5 A7.5,7.5 0 1 0 18.2,14.6 A6.1,6.1 0 1 1 12.5,2.5 Z"/>
+                                        <TextBlock x:Name="MainNextPrayerText"
+                                                   Text="اذان مغرب ۱۷:۱۹"
+                                                   FontSize="11.2"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    <TextBlock x:Name="MainNextPrayerCountdownText"
+                                               Grid.Column="2"
+                                               Text="۲ ساعت و ۴۰ دقیقه مانده"
+                                               FontSize="10.2"
+                                               Foreground="{DynamicResource AccentBrush}"
+                                               VerticalAlignment="Center"/>
+                                </Grid>
+                            </Button>
+
                             <!-- MONTH NAVIGATION HEADER (arrows point cleanly OUTWARD in RTL: › right for prev, ‹ left for next!) -->
                             <Grid DockPanel.Dock="Top" Margin="2,0,2,10">
                                 <Grid.ColumnDefinitions>
@@ -1241,6 +1276,156 @@
                                     </StackPanel>
                                 </Border>
 
+                                <!-- SECTION 4B: PRAYER TIMES (100% OFFLINE UT GEOPHYSICS) -->
+                                <TextBlock Text="اوقات شرعی" FontSize="12" FontWeight="Bold"
+                                           Foreground="{DynamicResource AccentBrush}" Margin="2,1,0,6"/>
+
+                                <Border CornerRadius="12" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="11,9" Margin="0,0,0,9">
+                                    <StackPanel>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="نمایش اوقات شرعی در تقویم" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                            <CheckBox x:Name="ShowPrayerTimesToggle" Grid.Column="1" Style="{StaticResource FluentToggleSwitch}" Click="OnPrayerSettingToggled"/>
+                                        </Grid>
+
+                                        <StackPanel x:Name="PrayerSettingsDetailPanel" Margin="0,8,0,0">
+                                            <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,8"/>
+
+                                            <!-- City Selector Row -->
+                                            <Grid x:Name="PrayerCityRow" Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="شهر و افق" FontSize="11.2" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                <Button x:Name="PrayerCityPickerBtn"
+                                                        Grid.Column="1"
+                                                        Style="{StaticResource SoftPillButton}"
+                                                        HorizontalContentAlignment="Stretch"
+                                                        Padding="9,5"
+                                                        Click="OnTogglePrayerCityPicker">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock x:Name="PrayerSelectedCityText" Grid.Column="0" Text="تهران (تهران)" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                                        <Path Grid.Column="1" Width="8" Height="5" Stretch="Uniform" VerticalAlignment="Center"
+                                                              Stroke="{DynamicResource TextMutedBrush}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                              Data="M1,1 L4,4 L7,1"/>
+                                                    </Grid>
+                                                </Button>
+                                            </Grid>
+
+                                            <!-- Inline Glass City Search Picker -->
+                                            <Border x:Name="PrayerCityDropdownPanel"
+                                                    Visibility="Collapsed"
+                                                    CornerRadius="10"
+                                                    Background="{DynamicResource InputBgBrush}"
+                                                    BorderBrush="{DynamicResource CardBorderBrush}"
+                                                    BorderThickness="1"
+                                                    Padding="7"
+                                                    Margin="0,0,0,8">
+                                                <StackPanel>
+                                                    <Grid Margin="0,0,0,6">
+                                                        <TextBox x:Name="PrayerCitySearchBox"
+                                                                 Style="{StaticResource GlassTextBox}"
+                                                                 Height="30"
+                                                                 FontSize="11.2"
+                                                                 HorizontalContentAlignment="Left"
+                                                                 Padding="8,0"
+                                                                 TextChanged="OnPrayerCitySearchChanged"/>
+                                                        <TextBlock x:Name="PrayerCitySearchPlaceholder"
+                                                                   Text="جستجوی نام شهر یا استان..."
+                                                                   FontSize="10.5"
+                                                                   Foreground="{DynamicResource TextMutedBrush}"
+                                                                   VerticalAlignment="Center"
+                                                                   HorizontalAlignment="Left"
+                                                                   Margin="10,0,0,0"
+                                                                   IsHitTestVisible="False"/>
+                                                    </Grid>
+                                                    <ScrollViewer MaxHeight="116" VerticalScrollBarVisibility="Auto">
+                                                        <StackPanel x:Name="PrayerCitiesListPanel" Margin="0,0,4,0"/>
+                                                    </ScrollViewer>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- Calculation Method Segmented Selector -->
+                                            <TextBlock Text="روش محاسبه" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="1,0,0,5"/>
+                                            <Border CornerRadius="10" Background="{DynamicResource InputBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="3" Margin="0,0,0,8">
+                                                <UniformGrid Columns="3">
+                                                    <Button x:Name="PrayerMethodTehranBtn" Style="{StaticResource SegmentedTabButton}" Content="ژئوفیزیک تهران" FontSize="10.2" Padding="4,5" Click="OnSelectPrayerMethodTehran"/>
+                                                    <Button x:Name="PrayerMethodJafariBtn" Style="{StaticResource SegmentedTabButton}" Content="لواء قم" FontSize="10.2" Padding="4,5" Click="OnSelectPrayerMethodJafari"/>
+                                                    <Button x:Name="PrayerMethodMwlBtn" Style="{StaticResource SegmentedTabButton}" Content="جهانی" FontSize="10.2" Padding="4,5" Click="OnSelectPrayerMethodMwl"/>
+                                                </UniformGrid>
+                                            </Border>
+
+                                            <!-- Custom Coordinates Toggle -->
+                                            <Grid Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="مختصات دلخواه (خارج از ایران)" FontSize="11.2" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                                <CheckBox x:Name="CustomPrayerCoordsToggle" Grid.Column="1" Style="{StaticResource FluentToggleSwitch}" Click="OnPrayerSettingToggled"/>
+                                            </Grid>
+
+                                            <StackPanel x:Name="CustomPrayerCoordsPanel" Visibility="Collapsed" Margin="0,0,0,8">
+                                                <Grid Margin="0,0,0,6">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="6"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="6"/>
+                                                        <ColumnDefinition Width="0.78*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="عرض (Lat)" FontSize="9.8" Foreground="{DynamicResource TextMutedBrush}" Margin="2,0,0,3"/>
+                                                        <TextBox x:Name="CustomLatBox" Style="{StaticResource GlassTextBox}" Height="30" FlowDirection="LeftToRight" FontFamily="Segoe UI" FontSize="11.5" TextChanged="OnCustomPrayerCoordsChanged"/>
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock Text="طول (Lon)" FontSize="9.8" Foreground="{DynamicResource TextMutedBrush}" Margin="2,0,0,3"/>
+                                                        <TextBox x:Name="CustomLonBox" Style="{StaticResource GlassTextBox}" Height="30" FlowDirection="LeftToRight" FontFamily="Segoe UI" FontSize="11.5" TextChanged="OnCustomPrayerCoordsChanged"/>
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="4">
+                                                        <TextBlock Text="UTC" FontSize="9.8" Foreground="{DynamicResource TextMutedBrush}" Margin="2,0,0,3"/>
+                                                        <TextBox x:Name="CustomUtcBox" Style="{StaticResource GlassTextBox}" Height="30" FlowDirection="LeftToRight" FontFamily="Segoe UI" FontSize="11.5" TextChanged="OnCustomPrayerCoordsChanged"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                                <TextBox x:Name="CustomCityNameBox" Style="{StaticResource GlassTextBox}" Height="30" FontSize="11.2" HorizontalContentAlignment="Left" Padding="8,0" ToolTip="نام شهر یا مکان دلخواه" TextChanged="OnCustomPrayerCoordsChanged"/>
+                                                <TextBlock x:Name="CustomCoordsErrorText" Text="" Visibility="Collapsed" FontSize="9.8" Foreground="{DynamicResource HolidayTextBrush}" Margin="2,4,0,0"/>
+                                            </StackPanel>
+
+                                            <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,8"/>
+
+                                            <!-- Optional Adhan Notification -->
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
+                                                    <TextBlock Text="اعلان هنگام اذان صبح، ظهر و مغرب" FontSize="11.2" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                    <TextBlock Text="کاملاً هماهنگ با حالت مزاحم نشو" FontSize="9.6" Foreground="{DynamicResource TextMutedBrush}"/>
+                                                </StackPanel>
+                                                <CheckBox x:Name="AdhanNotifyToggle" Grid.Column="1" Style="{StaticResource FluentToggleSwitch}" Click="OnPrayerSettingToggled"/>
+                                            </Grid>
+
+                                            <Grid x:Name="AdhanSoundRow" Visibility="Collapsed" Margin="0,2,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="پخش صدای اعلان اذان" FontSize="11.2" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                                <CheckBox x:Name="AdhanSoundToggle" Grid.Column="1" Style="{StaticResource FluentToggleSwitch}" Click="OnPrayerSettingToggled"/>
+                                            </Grid>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+
                                 <!-- SECTION 5: DO NOT DISTURB / QUIET HOURS -->
                                 <TextBlock Text="حالت مزاحم نشو (سکوت)" FontSize="12" FontWeight="Bold"
                                            Foreground="{DynamicResource AccentBrush}" Margin="2,1,0,6"/>
@@ -1613,9 +1798,64 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Scrollable body: Personal Notes/Reminders + Official Events -->
+                    <!-- Scrollable body: Collapsible Prayer Times + Personal Notes/Reminders + Official Events -->
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="0,0,6,0">
+                            <!-- Collapsible 1-line Prayer Times Card (zero clutter when collapsed; 1-click expands 3x2 grid!) -->
+                            <Border x:Name="SidePrayerCard"
+                                    Visibility="Collapsed"
+                                    CornerRadius="12"
+                                    Background="{DynamicResource SurfaceBgBrush}"
+                                    BorderBrush="{DynamicResource SubtleBorderBrush}"
+                                    BorderThickness="1"
+                                    Margin="0,0,0,9">
+                                <StackPanel>
+                                    <Button Style="{StaticResource SoftPillButton}"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Padding="9,6.5"
+                                            HorizontalContentAlignment="Stretch"
+                                            ToolTip="کلیک برای باز/بستن جدول کامل اوقات شرعی"
+                                            Click="OnToggleSidePrayerExpanded">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Path Width="11.5" Height="11.5" Stretch="Uniform" Margin="0,0,6,0"
+                                                      Fill="{DynamicResource AccentBrush}"
+                                                      Data="M12.5,2.5 A7.5,7.5 0 1 0 18.2,14.6 A6.1,6.1 0 1 1 12.5,2.5 Z"/>
+                                                <TextBlock x:Name="SidePrayerHeaderText"
+                                                           Text="اوقات شرعی تهران"
+                                                           FontSize="11"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <Path x:Name="SidePrayerChevron"
+                                                  Grid.Column="2"
+                                                  Width="8" Height="5" Stretch="Uniform" VerticalAlignment="Center"
+                                                  Stroke="{DynamicResource TextMutedBrush}"
+                                                  StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                  Data="M1,1 L4,4 L7,1"/>
+                                        </Grid>
+                                    </Button>
+
+                                    <StackPanel x:Name="SidePrayerExpandedPanel" Visibility="Collapsed" Margin="7,0,7,8">
+                                        <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="2,0,2,7"/>
+                                        <UniformGrid x:Name="SidePrayerGrid" Columns="3" Rows="2"/>
+                                        <TextBlock x:Name="SidePrayerExtraText"
+                                                   Text="عصر ۱۴:۴۳  •  عشاء ۱۸:۱۳"
+                                                   FontSize="9.8"
+                                                   HorizontalAlignment="Center"
+                                                   Margin="0,6,0,0"
+                                                   Foreground="{DynamicResource TextMutedBrush}"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
                             <!-- Personal Notes & Reminders Header (Zero clutter when empty!) -->
                             <Grid Margin="1,0,1,7">
                                 <Grid.ColumnDefinitions>

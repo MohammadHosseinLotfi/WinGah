@@ -32,8 +32,9 @@
         </Border.Effect>
 
         <Grid x:Name="ToastClipGrid" SizeChanged="OnToastClipSizeChanged">
-            <!-- Soft ambient golden glow behind bell icon -->
-            <Ellipse Width="160" Height="160"
+            <!-- Soft ambient glow behind icon -->
+            <Ellipse x:Name="ToastGlowEllipse"
+                     Width="160" Height="160"
                      HorizontalAlignment="Left" VerticalAlignment="Top"
                      Margin="-55,-65,0,0" IsHitTestVisible="False">
                 <Ellipse.Fill>
@@ -57,7 +58,8 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
-                    <Border Grid.Column="0"
+                    <Border x:Name="ToastIconBorder"
+                            Grid.Column="0"
                             Width="36" Height="36"
                             CornerRadius="11"
                             Background="#24FBBF24"
@@ -65,7 +67,8 @@
                             BorderThickness="1"
                             VerticalAlignment="Top"
                             Margin="0,1,11,0">
-                        <Path Width="17" Height="17" Stretch="Uniform"
+                        <Path x:Name="ToastIconPath"
+                              Width="17" Height="17" Stretch="Uniform"
                               Stroke="#FBBF24" StrokeThickness="1.75"
                               StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                               Data="M10,3 A4.8,4.8 0 0 0 5.2,7.8 V11.5 L3.8,13.5 H16.2 L14.8,11.5 V7.8 A4.8,4.8 0 0 0 10,3 Z M8.5,16 A1.6,1.6 0 0 0 11.5,16"/>
@@ -98,7 +101,7 @@
 
                         <!-- Clean Tehran Time & Date Pills -->
                         <StackPanel Orientation="Horizontal" Margin="0,7,0,0">
-                            <Border CornerRadius="6" Background="#28FBBF24" Padding="7,2" Margin="0,0,5,0">
+                            <Border x:Name="ToastTimePillBorder" CornerRadius="6" Background="#28FBBF24" Padding="7,2" Margin="0,0,5,0">
                                 <TextBlock x:Name="ToastTimePillText"
                                            Text="۱۴:۳۰ تهران"
                                            FontSize="10.5"
@@ -133,8 +136,8 @@
 
                 <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,10"/>
 
-                <!-- Action Buttons -->
-                <Grid>
+                <!-- Action Buttons (Reminder mode) -->
+                <Grid x:Name="ReminderActionsGrid">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="6"/>
@@ -168,6 +171,19 @@
                             Padding="11,6"
                             Click="OnDismissClicked"/>
                 </Grid>
+
+                <!-- Action Button (Adhan mode) -->
+                <Button x:Name="AdhanDismissBtn"
+                        Visibility="Collapsed"
+                        Style="{StaticResource SoftPillButton}"
+                        Background="{DynamicResource AccentBrush}"
+                        BorderBrush="{DynamicResource AccentBrush}"
+                        Foreground="{DynamicResource AccentOnFillBrush}"
+                        FontWeight="Bold"
+                        FontSize="12"
+                        Content="باشه"
+                        Padding="10,6"
+                        Click="OnDismissClicked"/>
             </StackPanel>
         </Grid>
     </Border>

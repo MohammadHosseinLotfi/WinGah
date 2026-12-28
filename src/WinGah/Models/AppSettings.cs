@@ -39,6 +39,17 @@ public sealed class AppSettings
     public int QuietHoursEndHour { get; set; } = 8;
     public int QuietHoursEndMinute { get; set; } = 0;
 
+    public bool ShowPrayerTimes { get; set; } = true;
+    public string PrayerCityId { get; set; } = "tehran";
+    public PrayerCalculationMethod PrayerMethod { get; set; } = PrayerCalculationMethod.Tehran;
+    public bool UseCustomPrayerCoords { get; set; } = false;
+    public string CustomCityName { get; set; } = "مکان دلخواه";
+    public double CustomLatitude { get; set; } = 35.6892;
+    public double CustomLongitude { get; set; } = 51.3890;
+    public double CustomUtcOffsetHours { get; set; } = 3.5;
+    public bool EnableAdhanNotification { get; set; } = false;
+    public bool EnableAdhanSound { get; set; } = true;
+
     public bool AutoCheckUpdates { get; set; } = true;
     public string DismissedUpdateVersion { get; set; } = "";
 }

@@ -26,12 +26,15 @@ public partial class CalendarFlyoutWindow : Window
     private readonly UpdateService _updates;
     private readonly SearchService _search;
     private readonly QuietModeService _quietMode;
+    private readonly PrayerTimesService _prayers;
 
     private IntPtr _hwnd;
     private bool _isClosingAnim;
     private bool _isSideOpen;
     private bool _isComposerOpen;
     private bool _isSearchOpen;
+    private bool _isSidePrayerExpanded;
+    private bool _isCityPickerOpen;
     private bool _isMonthPickerOpen;
     private bool _isRecordingHotkey;
     private bool _suppressInputEvents;
@@ -71,6 +74,8 @@ public partial class CalendarFlyoutWindow : Window
         "M10,6.2 A3.8,3.8 0 1 1 9.99,6.2 Z M10,1.5 V3.6 M10,16.4 V18.5 M1.5,10 H3.6 M16.4,10 H18.5 M4,4 L5.5,5.5 M14.5,14.5 L16,16 M16,4 L14.5,5.5 M5.5,14.5 L4,16");
     private static readonly Geometry MoonGeometry = Geometry.Parse(
         "M12.5,2.5 A7.5,7.5 0 1 0 18.2,14.6 A6.1,6.1 0 1 1 12.5,2.5 Z");
+    private static readonly Geometry ChevronDownGeometry = Geometry.Parse("M1,1 L4,4 L7,1");
+    private static readonly Geometry ChevronUpGeometry = Geometry.Parse("M1,4 L4,1 L7,4");
 
     public CalendarFlyoutWindow(
         IranClockService clock,
@@ -82,7 +87,8 @@ public partial class CalendarFlyoutWindow : Window
         GlobalHotkeyService hotkey,
         UpdateService updates,
         SearchService search,
-        QuietModeService quietMode)
+        QuietModeService quietMode,
+        PrayerTimesService prayers)
     {
         _clock = clock;
         _calendar = calendar;
@@ -94,6 +100,7 @@ public partial class CalendarFlyoutWindow : Window
         _updates = updates;
         _search = search;
         _quietMode = quietMode;
+        _prayers = prayers;
 
         InitializeComponent();
 
@@ -285,6 +292,8 @@ public partial class CalendarFlyoutWindow : Window
         HeroTodayShamsiText.Text = _calendar.FormatShamsiLong(iranToday, shamsiToday);
         HeroTodayHijriText.Text = _calendar.FormatHijriLong(hijriToday);
         HeroTodayGregText.Text = _calendar.FormatGregorianLong(iranToday);
+
+        RefreshMainPrayerStrip(hijriToday);
 
         if (iranToday != _renderedToday)
         {
@@ -780,6 +789,9 @@ public partial class CalendarFlyoutWindow : Window
         SideShamsiNumText.Text = _calendar.FormatShamsiNumeric(s);
         SideGregText.Text = $"{date.Day} {PersianCalendarEngine.GregorianMonthsShortEnglish[date.Month]} {date.Year}  ({date:yyyy-MM-dd})";
         SideHijriText.Text = _calendar.FormatHijriLong(h);
+
+        // Collapsible Prayer Times Card (1-line summary by default -> expands cleanly to 3x2 grid)
+        PopulateSidePrayerCard(date);
 
         // Personal notes & reminders for this day
         PopulateSideNotesList(s);
@@ -1814,6 +1826,280 @@ public partial class CalendarFlyoutWindow : Window
         RefreshDndVisuals();
     }
 
+    // ==================== OFFLINE PRAYER TIMES (UT GEOPHYSICS) ====================
+
+    public void RefreshMainPrayerStrip(HijriDate? hijriToday = null)
+    {
+        if (!_settings.Current.ShowPrayerTimes)
+        {
+            MainPrayerStripBtn.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        MainPrayerStripBtn.Visibility = Visibility.Visible;
+        NextPrayerInfo next = _prayers.GetNextPrayer(DateTime.UtcNow, _settings.Current);
+        string label = next.Label;
+        if (hijriToday is HijriDate h && h.Month == 9)
+        {
+            if (next.Key == "fajr") label = "سحر (اذان صبح)";
+            else if (next.Key == "maghrib") label = "افطار (اذان مغرب)";
+        }
+
+        MainNextPrayerText.Text = $"{label} {PrayerTimesService.FormatTimePersian(next.Time)}";
+        MainNextPrayerCountdownText.Text = PrayerTimesService.FormatCountdownPersian(next.Remaining);
+    }
+
+    private void OnMainPrayerStripClicked(object sender, RoutedEventArgs e)
+    {
+        DateOnly today = _clock.GetIranToday();
+        ShamsiDate s = _calendar.ToShamsi(today);
+        _viewYear = s.Year;
+        _viewMonth = s.Month;
+        _selectedDate = today;
+        _isSidePrayerExpanded = true;
+        if (_isMonthPickerOpen) ToggleMonthPicker(false);
+        ShowSideCard(today);
+        RenderMonthGrid();
+    }
+
+    private void OnToggleSidePrayerExpanded(object sender, RoutedEventArgs e)
+    {
+        _isSidePrayerExpanded = !_isSidePrayerExpanded;
+        UpdateSidePrayerExpandedVisual();
+    }
+
+    private void UpdateSidePrayerExpandedVisual()
+    {
+        SidePrayerExpandedPanel.Visibility = _isSidePrayerExpanded ? Visibility.Visible : Visibility.Collapsed;
+        SidePrayerChevron.Data = _isSidePrayerExpanded ? ChevronUpGeometry : ChevronDownGeometry;
+    }
+
+    private void PopulateSidePrayerCard(DateOnly date)
+    {
+        if (!_settings.Current.ShowPrayerTimes)
+        {
+            SidePrayerCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        SidePrayerCard.Visibility = Visibility.Visible;
+        DailyPrayerTimes pt = _prayers.GetPrayerTimes(date, _settings.Current);
+        DateOnly iranToday = _clock.GetIranToday();
+
+        SidePrayerHeaderText.Text = $"اوقات شرعی {pt.CityName}";
+
+        string? highlightKey = null;
+        if (date == iranToday)
+        {
+            NextPrayerInfo next = _prayers.GetNextPrayer(DateTime.UtcNow, _settings.Current);
+            if (!next.IsTomorrow) highlightKey = next.Key;
+        }
+
+        SidePrayerGrid.Children.Clear();
+        (string Key, string Label, TimeOnly Time)[] cells =
+        [
+            ("fajr", "اذان صبح", pt.Fajr),
+            ("sunrise", "طلوع آفتاب", pt.Sunrise),
+            ("dhuhr", "اذان ظهر", pt.Dhuhr),
+            ("sunset", "غروب آفتاب", pt.Sunset),
+            ("maghrib", "اذان مغرب", pt.Maghrib),
+            ("midnight", "نیمه‌شب شرعی", pt.Midnight)
+        ];
+
+        for (int i = 0; i < cells.Length; i++)
+        {
+            var c = cells[i];
+            bool isNext = c.Key == highlightKey;
+            var tile = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(4, 5.5, 4, 5.5),
+                Margin = new Thickness(2.5),
+                BorderThickness = new Thickness(1)
+            };
+            tile.SetResourceReference(Border.BackgroundProperty, isNext ? "AccentSoftBrush" : "InputBgBrush");
+            tile.SetResourceReference(Border.BorderBrushProperty, isNext ? "AccentBrush" : "SubtleBorderBrush");
+
+            var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            var lbl = new TextBlock
+            {
+                Text = c.Label,
+                FontSize = 9.4,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            lbl.SetResourceReference(TextBlock.ForegroundProperty, isNext ? "AccentBrush" : "TextMutedBrush");
+
+            var tm = new TextBlock
+            {
+                Text = PrayerTimesService.FormatTimePersian(c.Time),
+                FontSize = 12,
+                FontWeight = FontWeights.Bold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 1.5, 0, 0)
+            };
+            tm.SetResourceReference(TextBlock.ForegroundProperty, isNext ? "AccentBrush" : "TextPrimaryBrush");
+
+            sp.Children.Add(lbl);
+            sp.Children.Add(tm);
+            tile.Child = sp;
+            SidePrayerGrid.Children.Add(tile);
+        }
+
+        SidePrayerExtraText.Text = $"عصر {PrayerTimesService.FormatTimePersian(pt.Asr)}  •  عشاء {PrayerTimesService.FormatTimePersian(pt.Isha)}";
+        UpdateSidePrayerExpandedVisual();
+    }
+
+    private void SyncPrayerSettingsControls()
+    {
+        AppSettings s = _settings.Current;
+        ShowPrayerTimesToggle.IsChecked = s.ShowPrayerTimes;
+        PrayerSettingsDetailPanel.Visibility = s.ShowPrayerTimes ? Visibility.Visible : Visibility.Collapsed;
+
+        IranCityInfo city = PrayerTimesService.FindCity(s.PrayerCityId);
+        PrayerSelectedCityText.Text = $"{city.Name} ({city.Province})";
+        PrayerCityRow.Visibility = s.UseCustomPrayerCoords ? Visibility.Collapsed : Visibility.Visible;
+        if (s.UseCustomPrayerCoords)
+        {
+            _isCityPickerOpen = false;
+            PrayerCityDropdownPanel.Visibility = Visibility.Collapsed;
+        }
+
+        PrayerMethodTehranBtn.Tag = s.PrayerMethod == PrayerCalculationMethod.Tehran ? "Active" : null;
+        PrayerMethodJafariBtn.Tag = s.PrayerMethod == PrayerCalculationMethod.Jafari ? "Active" : null;
+        PrayerMethodMwlBtn.Tag = s.PrayerMethod == PrayerCalculationMethod.Mwl ? "Active" : null;
+
+        CustomPrayerCoordsToggle.IsChecked = s.UseCustomPrayerCoords;
+        CustomPrayerCoordsPanel.Visibility = s.UseCustomPrayerCoords ? Visibility.Visible : Visibility.Collapsed;
+
+        _suppressInputEvents = true;
+        CustomLatBox.Text = s.CustomLatitude.ToString("0.####", CultureInfo.InvariantCulture);
+        CustomLonBox.Text = s.CustomLongitude.ToString("0.####", CultureInfo.InvariantCulture);
+        CustomUtcBox.Text = s.CustomUtcOffsetHours.ToString("0.##", CultureInfo.InvariantCulture);
+        CustomCityNameBox.Text = s.CustomCityName;
+        _suppressInputEvents = false;
+
+        AdhanNotifyToggle.IsChecked = s.EnableAdhanNotification;
+        AdhanSoundRow.Visibility = s.EnableAdhanNotification ? Visibility.Visible : Visibility.Collapsed;
+        AdhanSoundToggle.IsChecked = s.EnableAdhanSound;
+    }
+
+    private void OnPrayerSettingToggled(object sender, RoutedEventArgs e)
+    {
+        AppSettings s = _settings.Current;
+        s.ShowPrayerTimes = ShowPrayerTimesToggle.IsChecked == true;
+        s.UseCustomPrayerCoords = CustomPrayerCoordsToggle.IsChecked == true;
+        s.EnableAdhanNotification = AdhanNotifyToggle.IsChecked == true;
+        s.EnableAdhanSound = AdhanSoundToggle.IsChecked == true;
+        SaveAndNotifySettings(rerenderCalendar: true);
+    }
+
+    private void OnSelectPrayerMethodTehran(object s, RoutedEventArgs e) { _settings.Current.PrayerMethod = PrayerCalculationMethod.Tehran; SaveAndNotifySettings(rerenderCalendar: true); }
+    private void OnSelectPrayerMethodJafari(object s, RoutedEventArgs e) { _settings.Current.PrayerMethod = PrayerCalculationMethod.Jafari; SaveAndNotifySettings(rerenderCalendar: true); }
+    private void OnSelectPrayerMethodMwl(object s, RoutedEventArgs e) { _settings.Current.PrayerMethod = PrayerCalculationMethod.Mwl; SaveAndNotifySettings(rerenderCalendar: true); }
+
+    private void OnTogglePrayerCityPicker(object sender, RoutedEventArgs e)
+    {
+        _isCityPickerOpen = !_isCityPickerOpen;
+        PrayerCityDropdownPanel.Visibility = _isCityPickerOpen ? Visibility.Visible : Visibility.Collapsed;
+        if (_isCityPickerOpen)
+        {
+            PrayerCitySearchBox.Text = "";
+            RenderPrayerCityPickerList("");
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, () => PrayerCitySearchBox.Focus());
+        }
+    }
+
+    private void OnPrayerCitySearchChanged(object sender, TextChangedEventArgs e)
+    {
+        string q = PrayerCitySearchBox.Text ?? "";
+        PrayerCitySearchPlaceholder.Visibility = string.IsNullOrEmpty(q) ? Visibility.Visible : Visibility.Collapsed;
+        RenderPrayerCityPickerList(q);
+    }
+
+    private void RenderPrayerCityPickerList(string query)
+    {
+        PrayerCitiesListPanel.Children.Clear();
+        var cities = PrayerTimesService.SearchCities(query);
+        string activeId = _settings.Current.PrayerCityId;
+
+        if (cities.Count == 0)
+        {
+            var empty = new TextBlock
+            {
+                Text = "شهری پیدا نشد؛ می‌توانید مختصات دلخواه وارد کنید.",
+                FontSize = 10.2,
+                TextAlignment = TextAlignment.Center,
+                Margin = new Thickness(4, 10, 4, 10)
+            };
+            empty.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+            PrayerCitiesListPanel.Children.Add(empty);
+            return;
+        }
+
+        for (int i = 0; i < cities.Count; i++)
+        {
+            IranCityInfo c = cities[i];
+            var btn = new Button
+            {
+                Style = (Style)FindResource("SoftPillButton"),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(8, 4.5, 8, 4.5),
+                Margin = new Thickness(0, 0, 0, 3),
+                Tag = string.Equals(c.Id, activeId, StringComparison.OrdinalIgnoreCase) ? "Active" : null
+            };
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var nameTxt = new TextBlock { Text = c.Name, FontSize = 11, FontWeight = FontWeights.SemiBold };
+            var provTxt = new TextBlock { Text = c.Province, FontSize = 9.8, VerticalAlignment = VerticalAlignment.Center };
+            provTxt.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+
+            Grid.SetColumn(nameTxt, 0);
+            Grid.SetColumn(provTxt, 1);
+            row.Children.Add(nameTxt);
+            row.Children.Add(provTxt);
+            btn.Content = row;
+
+            btn.Click += (_, _) =>
+            {
+                _settings.Current.PrayerCityId = c.Id;
+                _isCityPickerOpen = false;
+                PrayerCityDropdownPanel.Visibility = Visibility.Collapsed;
+                SaveAndNotifySettings(rerenderCalendar: true);
+                ShowMiniToast($"افق شرعی: {c.Name}");
+            };
+            PrayerCitiesListPanel.Children.Add(btn);
+        }
+    }
+
+    private void OnCustomPrayerCoordsChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressInputEvents) return;
+        string latRaw = PersianCalendarEngine.ToEnglishDigits((CustomLatBox.Text ?? "").Trim()).Replace(',', '.');
+        string lonRaw = PersianCalendarEngine.ToEnglishDigits((CustomLonBox.Text ?? "").Trim()).Replace(',', '.');
+        string utcRaw = PersianCalendarEngine.ToEnglishDigits((CustomUtcBox.Text ?? "").Trim()).Replace(',', '.');
+
+        if (!double.TryParse(latRaw, NumberStyles.Float, CultureInfo.InvariantCulture, out double lat) || lat is < -66 or > 66 ||
+            !double.TryParse(lonRaw, NumberStyles.Float, CultureInfo.InvariantCulture, out double lon) || lon is < -180 or > 180 ||
+            !double.TryParse(utcRaw, NumberStyles.Float, CultureInfo.InvariantCulture, out double utc) || utc is < -12 or > 14)
+        {
+            CustomCoordsErrorText.Text = "مختصات نامعتبر است (عرض ۶۶±، طول ۱۸۰±، UTC بین ۱۲− تا ۱۴+).";
+            CustomCoordsErrorText.Visibility = Visibility.Visible;
+            return;
+        }
+
+        CustomCoordsErrorText.Visibility = Visibility.Collapsed;
+        _settings.Current.CustomLatitude = lat;
+        _settings.Current.CustomLongitude = lon;
+        _settings.Current.CustomUtcOffsetHours = utc;
+        _settings.Current.CustomCityName = string.IsNullOrWhiteSpace(CustomCityNameBox.Text) ? "مکان دلخواه" : CustomCityNameBox.Text.Trim();
+        _settings.Save();
+        RefreshLiveClock();
+        if (_isSideOpen && !_isSearchOpen && !_isComposerOpen)
+            PopulateSidePrayerCard(_selectedDate);
+    }
+
     private void ShowMiniToast(string message)
     {
         ToastText.Text = message;
@@ -2241,6 +2527,7 @@ public partial class CalendarFlyoutWindow : Window
         IntlEventsToggle.IsChecked = s.ShowInternationalEvents;
         ReminderSoundToggle.IsChecked = s.EnableReminderSound;
         AutoUpdateToggle.IsChecked = s.AutoCheckUpdates;
+        SyncPrayerSettingsControls();
         SyncQuietHoursControls();
 
         string verShort = $"{_updates.CurrentVersion.Major}.{_updates.CurrentVersion.Minor}";
