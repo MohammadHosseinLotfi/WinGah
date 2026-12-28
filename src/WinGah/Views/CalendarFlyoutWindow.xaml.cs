@@ -24,17 +24,22 @@ public partial class CalendarFlyoutWindow : Window
     private readonly ThemeService _themes;
     private readonly GlobalHotkeyService _hotkey;
     private readonly UpdateService _updates;
+    private readonly SearchService _search;
+    private readonly QuietModeService _quietMode;
 
     private IntPtr _hwnd;
     private bool _isClosingAnim;
     private bool _isSideOpen;
     private bool _isComposerOpen;
+    private bool _isSearchOpen;
     private bool _isMonthPickerOpen;
     private bool _isRecordingHotkey;
     private bool _suppressInputEvents;
+    private bool _isDndBarExpanded;
 
     private int _activeTab; // 0=Calendar, 1=Converter, 2=AgeDiff, 3=Settings, 4=Notes
     private int _notesFilterMode = 1; // 0=Today, 1=Upcoming, 2=All
+    private SearchScope _searchScope = SearchScope.All;
     private DateNoteItem? _editingNote;
     private int _viewYear;
     private int _viewMonth;
@@ -48,6 +53,7 @@ public partial class CalendarFlyoutWindow : Window
     private bool _calcInputIsShamsi = true;
 
     private readonly DispatcherTimer _toastTimer;
+    private readonly DispatcherTimer _searchDebounceTimer;
     private DateTime _lastClosedUtc = DateTime.MinValue;
     private UpdateReleaseInfo? _pendingUpdate;
 
@@ -74,7 +80,9 @@ public partial class CalendarFlyoutWindow : Window
         SettingsService settings,
         ThemeService themes,
         GlobalHotkeyService hotkey,
-        UpdateService updates)
+        UpdateService updates,
+        SearchService search,
+        QuietModeService quietMode)
     {
         _clock = clock;
         _calendar = calendar;
@@ -84,6 +92,8 @@ public partial class CalendarFlyoutWindow : Window
         _themes = themes;
         _hotkey = hotkey;
         _updates = updates;
+        _search = search;
+        _quietMode = quietMode;
 
         InitializeComponent();
 
@@ -94,6 +104,13 @@ public partial class CalendarFlyoutWindow : Window
         {
             _toastTimer.Stop();
             AnimateOpacity(ToastBanner, 0, 220);
+        };
+
+        _searchDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(110) };
+        _searchDebounceTimer.Tick += (_, _) =>
+        {
+            _searchDebounceTimer.Stop();
+            RunSearch();
         };
 
         SourceInitialized += (_, _) =>
@@ -112,6 +129,7 @@ public partial class CalendarFlyoutWindow : Window
         _pickerYear = todayShamsi.Year;
 
         InitializeDefaultToolInputs(today);
+        BuildSearchSuggestionChips();
         SwitchTab(0);
         SyncSettingsControls();
         RefreshLiveClock();
@@ -141,6 +159,7 @@ public partial class CalendarFlyoutWindow : Window
         ApplySeasonalEffectConfig();
         RefreshLiveClock();
         SyncSettingsControls();
+        UpdateNotesNavBadge();
         SwitchTab(initialTab);
 
         // Anchor bottom-right directly above the Windows 11 taskbar
@@ -181,6 +200,7 @@ public partial class CalendarFlyoutWindow : Window
         if (!IsVisible || _isClosingAnim) return;
         _isClosingAnim = true;
         _isRecordingHotkey = false;
+        _searchDebounceTimer.Stop();
         UpdateRecordingVisual();
         _lastClosedUtc = DateTime.UtcNow;
 
@@ -304,7 +324,11 @@ public partial class CalendarFlyoutWindow : Window
             RecalculateDateDiff();
         }
         if (tab == 3) SyncSettingsControls();
-        if (tab == 4) RenderAllNotesTab();
+        if (tab == 4)
+        {
+            RefreshDndVisuals();
+            RenderAllNotesTab();
+        }
     }
 
     private void OnNavCalendar(object sender, RoutedEventArgs e) => SwitchTab(0);
@@ -343,7 +367,7 @@ public partial class CalendarFlyoutWindow : Window
 
             bool isCurrentMonth = shamsi.Year == _viewYear && shamsi.Month == _viewMonth;
             bool isToday = cellDate == today;
-            bool isSelected = cellDate == _selectedDate && _isSideOpen;
+            bool isSelected = cellDate == _selectedDate && _isSideOpen && !_isSearchOpen;
             bool isFriday = cellDate.DayOfWeek == DayOfWeek.Friday;
             bool isOfficialHoliday = dayEvents.Any(ev => ev.IsHoliday);
             bool isHoliday = isFriday || isOfficialHoliday;
@@ -523,7 +547,7 @@ public partial class CalendarFlyoutWindow : Window
 
     private void OnDayCellClicked(CalendarDayCell cell)
     {
-        if (_isSideOpen && _selectedDate == cell.GregorianDate)
+        if (_isSideOpen && !_isSearchOpen && _selectedDate == cell.GregorianDate)
         {
             HideSideCard();
             RenderMonthGrid();
@@ -642,8 +666,16 @@ public partial class CalendarFlyoutWindow : Window
 
     private void ShowSideCard(DateOnly date)
     {
+        _isSearchOpen = false;
+        SearchOpenBtn.Tag = null;
+        SideSearchView.Visibility = Visibility.Collapsed;
         PopulateSideCard(date);
 
+        EnsureSideCardOpen();
+    }
+
+    private void EnsureSideCardOpen()
+    {
         if (!_isSideOpen)
         {
             _isSideOpen = true;
@@ -665,7 +697,11 @@ public partial class CalendarFlyoutWindow : Window
         if (!_isSideOpen) return;
         _isSideOpen = false;
         _isComposerOpen = false;
+        _isSearchOpen = false;
+        _searchDebounceTimer.Stop();
+        SearchOpenBtn.Tag = null;
         SideComposerView.Visibility = Visibility.Collapsed;
+        SideSearchView.Visibility = Visibility.Collapsed;
         SideDetailsView.Visibility = Visibility.Visible;
         SideCardBorder.IsHitTestVisible = false;
 
@@ -850,14 +886,283 @@ public partial class CalendarFlyoutWindow : Window
         }
     }
 
+    // ==================== DEDICATED SIDE-CARD SEARCH ====================
+
+    private void OnToggleSearchSideCard(object sender, RoutedEventArgs e)
+    {
+        if (_isSideOpen && _isSearchOpen)
+        {
+            HideSideCard();
+            RenderMonthGrid();
+            return;
+        }
+        ShowSideSearch();
+    }
+
+    public void ShowSideSearch()
+    {
+        _isSearchOpen = true;
+        _isComposerOpen = false;
+        SearchOpenBtn.Tag = "Active";
+        SideDetailsView.Visibility = Visibility.Collapsed;
+        SideComposerView.Visibility = Visibility.Collapsed;
+        SideSearchView.Visibility = Visibility.Visible;
+
+        EnsureSideCardOpen();
+        RenderMonthGrid();
+        RunSearch();
+
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            SearchQueryBox.Focus();
+            SearchQueryBox.SelectAll();
+        });
+    }
+
+    private void BuildSearchSuggestionChips()
+    {
+        SearchSuggestionsPanel.Children.Clear();
+        foreach (string label in SearchService.QuickSuggestions)
+        {
+            string captured = label;
+            var btn = new Button
+            {
+                Style = (Style)FindResource("SoftPillButton"),
+                Content = captured,
+                FontSize = 10.2,
+                Padding = new Thickness(8, 3, 8, 3),
+                Margin = new Thickness(0, 0, 5, 5)
+            };
+            btn.Click += (_, _) =>
+            {
+                SearchQueryBox.Text = captured;
+                SearchQueryBox.Focus();
+                SearchQueryBox.CaretIndex = captured.Length;
+            };
+            SearchSuggestionsPanel.Children.Add(btn);
+        }
+    }
+
+    private void OnSearchScopeAll(object s, RoutedEventArgs e) => SetSearchScope(SearchScope.All);
+    private void OnSearchScopeEvents(object s, RoutedEventArgs e) => SetSearchScope(SearchScope.Events);
+    private void OnSearchScopeNotes(object s, RoutedEventArgs e) => SetSearchScope(SearchScope.Notes);
+
+    private void SetSearchScope(SearchScope scope)
+    {
+        _searchScope = scope;
+        RunSearch();
+    }
+
+    private void OnSearchQueryChanged(object sender, TextChangedEventArgs e)
+    {
+        bool hasText = !string.IsNullOrEmpty(SearchQueryBox.Text);
+        SearchPlaceholderText.Visibility = hasText ? Visibility.Collapsed : Visibility.Visible;
+        SearchClearBtn.Visibility = hasText ? Visibility.Visible : Visibility.Collapsed;
+
+        _searchDebounceTimer.Stop();
+        _searchDebounceTimer.Start();
+    }
+
+    private void OnSearchQueryKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            _searchDebounceTimer.Stop();
+            RunSearch();
+            e.Handled = true;
+        }
+    }
+
+    private void OnSearchClearClicked(object sender, RoutedEventArgs e)
+    {
+        SearchQueryBox.Text = "";
+        SearchQueryBox.Focus();
+    }
+
+    private void RunSearch()
+    {
+        SearchScopeAllBtn.Tag = _searchScope == SearchScope.All ? "Active" : null;
+        SearchScopeEventsBtn.Tag = _searchScope == SearchScope.Events ? "Active" : null;
+        SearchScopeNotesBtn.Tag = _searchScope == SearchScope.Notes ? "Active" : null;
+
+        string query = SearchQueryBox.Text ?? "";
+        bool isEmpty = string.IsNullOrWhiteSpace(query);
+        SearchSuggestionsPanel.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
+
+        DateOnly today = _clock.GetIranToday();
+        SearchQueryOutput output = _search.Search(
+            query,
+            _searchScope,
+            today,
+            _settings.Current.HijriDayOffset,
+            _settings.Current.ShowAncientEvents,
+            _settings.Current.ShowInternationalEvents);
+
+        if (output.IsShowingSuggestions)
+        {
+            SearchSummaryText.Text = _searchScope switch
+            {
+                SearchScope.Notes => "یادداشت‌ها و یادآورهای پیشِ رو",
+                SearchScope.Events => "تعطیلات رسمی پیشِ رو",
+                _ => "پیشنهادهای سریع و تعطیلات پیشِ رو"
+            };
+        }
+        else if (output.TotalMatchCount == 0)
+        {
+            SearchSummaryText.Text = "نتیجه‌ای پیدا نشد";
+        }
+        else if (output.TotalMatchCount > output.Items.Count)
+        {
+            SearchSummaryText.Text = $"نمایش {PersianCalendarEngine.ToPersianDigits(output.Items.Count)} از {PersianCalendarEngine.ToPersianDigits(output.TotalMatchCount)} نتیجه";
+        }
+        else
+        {
+            SearchSummaryText.Text = $"{PersianCalendarEngine.ToPersianDigits(output.TotalMatchCount)} نتیجه";
+        }
+
+        SearchResultsListPanel.Children.Clear();
+        if (output.Items.Count == 0)
+        {
+            var empty = new Border
+            {
+                CornerRadius = new CornerRadius(11),
+                Padding = new Thickness(12, 20, 12, 20),
+                BorderThickness = new Thickness(1)
+            };
+            empty.SetResourceReference(Border.BackgroundProperty, "SurfaceBgBrush");
+            empty.SetResourceReference(Border.BorderBrushProperty, "SubtleBorderBrush");
+            var msg = new TextBlock
+            {
+                Text = isEmpty
+                    ? (_searchScope == SearchScope.Notes
+                        ? "هنوز یادداشت یا یادآوری ثبت نشده است."
+                        : "موردی برای نمایش وجود ندارد.")
+                    : "موردی با این عبارت پیدا نشد. کلمه کوتاه‌تری امتحان کنید یا فیلتر بالا را تغییر دهید.",
+                FontSize = 11.2,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 18
+            };
+            msg.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+            empty.Child = msg;
+            SearchResultsListPanel.Children.Add(empty);
+            return;
+        }
+
+        foreach (SearchResultItem item in output.Items)
+        {
+            SearchResultsListPanel.Children.Add(BuildSearchResultCard(item));
+        }
+
+        SearchResultsScroller.ScrollToTop();
+    }
+
+    private Border BuildSearchResultCard(SearchResultItem item)
+    {
+        var card = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(9, 8, 9, 8),
+            Margin = new Thickness(0, 0, 0, 6),
+            BorderThickness = new Thickness(1),
+            Cursor = Cursors.Hand
+        };
+
+        if (item.IsHoliday)
+        {
+            card.SetResourceReference(Border.BackgroundProperty, "HolidaySoftBrush");
+            card.SetResourceReference(Border.BorderBrushProperty, "HolidayTextBrush");
+        }
+        else if (item.BadgeKind == "reminder")
+        {
+            card.Background = new SolidColorBrush(Color.FromArgb(24, 251, 191, 36));
+            card.BorderBrush = new SolidColorBrush(Color.FromArgb(72, 251, 191, 36));
+        }
+        else
+        {
+            card.SetResourceReference(Border.BackgroundProperty, "SurfaceBgBrush");
+            card.SetResourceReference(Border.BorderBrushProperty, "SubtleBorderBrush");
+        }
+
+        var content = new StackPanel();
+        var topRow = new Grid { Margin = new Thickness(0, 0, 0, 3) };
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        Border badge = item.BadgeKind switch
+        {
+            "holiday" => MakeSmallPill(item.BadgeText, "HolidaySoftBrush", "HolidayTextBrush"),
+            "ancient" => MakeSmallPill(item.BadgeText, "BadgeAncientBgBrush", "BadgeAncientFgBrush"),
+            "intl" => MakeSmallPill(item.BadgeText, "BadgeIntlBgBrush", "BadgeIntlFgBrush"),
+            "reminder" => MakeAmberPill(item.BadgeText),
+            "note" => MakeSmallPill(item.BadgeText, "AccentSoftBrush", "AccentBrush"),
+            _ => MakeSmallPill(item.BadgeText, "BadgeIranBgBrush", "BadgeIranFgBrush")
+        };
+        Grid.SetColumn(badge, 0);
+        topRow.Children.Add(badge);
+
+        var title = new TextBlock
+        {
+            Text = item.Title,
+            FontSize = 11.6,
+            FontWeight = item.IsHoliday || item.IsNote ? FontWeights.SemiBold : FontWeights.Medium,
+            TextWrapping = TextWrapping.Wrap,
+            MaxHeight = 36,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            LineHeight = 17.5
+        };
+        title.SetResourceReference(TextBlock.ForegroundProperty, item.IsHoliday ? "HolidayTextBrush" : "TextPrimaryBrush");
+
+        var sub = new TextBlock
+        {
+            Text = item.Subtitle,
+            FontSize = 10.2,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, 2.5, 0, 0)
+        };
+        sub.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+
+        content.Children.Add(topRow);
+        content.Children.Add(title);
+        content.Children.Add(sub);
+        card.Child = content;
+
+        card.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            _selectedDate = item.GregorianDate;
+            _viewYear = item.ShamsiDate.Year;
+            _viewMonth = item.ShamsiDate.Month;
+            ShowSideCard(item.GregorianDate);
+            RenderMonthGrid();
+        };
+
+        return card;
+    }
+
     // ==================== PERSONAL NOTES & TEHRAN REMINDERS ====================
 
     private void UpdateNotesNavBadge()
     {
         ShamsiDate todayShamsi = _calendar.ToShamsi(_clock.GetIranToday());
-        NavNotesBadgeDot.Visibility = _notes.HasActiveTodayItems(todayShamsi)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        int missed = _notes.MissedUnreadCount;
+        if (missed > 0)
+        {
+            NavNotesBadgeDot.SetResourceReference(Shape.FillProperty, "DndAccentBrush");
+            NavNotesBadgeDot.Visibility = Visibility.Visible;
+            NavNotesBtn.ToolTip = $"یادداشت‌ها و یادآورها ({PersianCalendarEngine.ToPersianDigits(missed)} یادآور خوانده‌نشده در حالت سکوت)";
+        }
+        else if (_notes.HasActiveTodayItems(todayShamsi))
+        {
+            NavNotesBadgeDot.Fill = new SolidColorBrush(Color.FromRgb(251, 191, 36));
+            NavNotesBadgeDot.Visibility = Visibility.Visible;
+            NavNotesBtn.ToolTip = "یادداشت‌ها و یادآورها (به وقت تهران)";
+        }
+        else
+        {
+            NavNotesBadgeDot.Visibility = Visibility.Collapsed;
+            NavNotesBtn.ToolTip = "یادداشت‌ها و یادآورها (به وقت تهران)";
+        }
     }
 
     public void RefreshNotesIndicators()
@@ -865,7 +1170,12 @@ public partial class CalendarFlyoutWindow : Window
         UpdateNotesNavBadge();
         RenderMonthGrid();
         if (_isSideOpen && !_isComposerOpen)
-            PopulateSideNotesList(_calendar.ToShamsi(_selectedDate));
+        {
+            if (_isSearchOpen)
+                RunSearch();
+            else
+                PopulateSideNotesList(_calendar.ToShamsi(_selectedDate));
+        }
         if (_activeTab == 4)
             RenderAllNotesTab();
     }
@@ -906,7 +1216,12 @@ public partial class CalendarFlyoutWindow : Window
             Opacity = done ? 0.56 : 1.0
         };
 
-        if (note.HasReminder && !done)
+        if (note.IsMissedUnread)
+        {
+            card.SetResourceReference(Border.BackgroundProperty, "DndSoftBrush");
+            card.SetResourceReference(Border.BorderBrushProperty, "DndBorderBrush");
+        }
+        else if (note.HasReminder && !done)
         {
             card.Background = new SolidColorBrush(Color.FromArgb(26, 251, 191, 36));
             card.BorderBrush = new SolidColorBrush(Color.FromArgb(80, 251, 191, 36));
@@ -1021,6 +1336,11 @@ public partial class CalendarFlyoutWindow : Window
         if (note.RepeatYearly)
         {
             metaRow.Children.Add(MakeSmallPill("سالانه", "BadgeAncientBgBrush", "BadgeAncientFgBrush"));
+        }
+
+        if (note.IsMissedUnread)
+        {
+            metaRow.Children.Add(MakeSmallPill("در حالت سکوت", "DndSoftBrush", "DndAccentBrush"));
         }
 
         if (metaRow.Children.Count > 0)
@@ -1295,6 +1615,21 @@ public partial class CalendarFlyoutWindow : Window
         NotesFilterUpcomingBtn.Tag = _notesFilterMode == 1 ? "Active" : null;
         NotesFilterAllBtn.Tag = _notesFilterMode == 2 ? "Active" : null;
 
+        UpdateNotesNavBadge();
+
+        int missedCount = _notes.MissedUnreadCount;
+        if (missedCount > 0)
+        {
+            NotesMissedBanner.Visibility = Visibility.Visible;
+            NotesMissedBannerText.Text = $"{PersianCalendarEngine.ToPersianDigits(missedCount)} یادآور در حالت سکوت ثبت شد";
+        }
+        else
+        {
+            NotesMissedBanner.Visibility = Visibility.Collapsed;
+        }
+
+        RefreshDndVisuals();
+
         AllNotesListPanel.Children.Clear();
         DateOnly today = _clock.GetIranToday();
         var entries = _notes.GetFilteredEntries(today, _calendar, _notesFilterMode);
@@ -1345,6 +1680,138 @@ public partial class CalendarFlyoutWindow : Window
             AllNotesListPanel.Children.Add(
                 BuildNoteItemCard(entry.Note, entry.NextShamsiDate, showDateChip: true, daysFromToday: entry.DaysFromToday));
         }
+    }
+
+    private void OnClearAllMissedClicked(object sender, RoutedEventArgs e)
+    {
+        _notes.ClearMissedUnread();
+        ShowMiniToast("علامت‌گذاری خوانده‌شده انجام شد");
+    }
+
+    // ==================== DO NOT DISTURB / QUIET HOURS ====================
+
+    private void OnToggleNotesDndPanel(object sender, RoutedEventArgs e)
+    {
+        _isDndBarExpanded = !_isDndBarExpanded;
+        NotesDndQuickBar.Visibility = _isDndBarExpanded ? Visibility.Visible : Visibility.Collapsed;
+        RefreshDndVisuals();
+    }
+
+    private void OnQuickDndOff(object sender, RoutedEventArgs e)
+    {
+        QuietModeService.Disable(_settings.Current);
+        SaveAndNotifySettings();
+        ShowMiniToast("حالت مزاحم نشو خاموش شد");
+    }
+
+    private void OnQuickDnd1Hour(object sender, RoutedEventArgs e)
+    {
+        QuietModeService.EnableForMinutes(_settings.Current, DateTime.UtcNow, 60);
+        SaveAndNotifySettings();
+        ShowMiniToast("سکوت به مدت ۱ ساعت فعال شد");
+    }
+
+    private void OnQuickDndMorning(object sender, RoutedEventArgs e)
+    {
+        QuietModeService.EnableUntilTehranMorning(_settings.Current, _clock.GetIranNow(), morningHour: 8);
+        SaveAndNotifySettings();
+        ShowMiniToast("سکوت تا ساعت ۰۸:۰۰ تهران فعال شد");
+    }
+
+    private void OnQuickDndOn(object sender, RoutedEventArgs e)
+    {
+        QuietModeService.EnableIndefinite(_settings.Current);
+        SaveAndNotifySettings();
+        ShowMiniToast("حالت مزاحم نشو فعال شد");
+    }
+
+    private void OnDndManualToggled(object sender, RoutedEventArgs e)
+    {
+        if (DndManualToggle.IsChecked == true)
+            QuietModeService.EnableIndefinite(_settings.Current);
+        else
+            QuietModeService.Disable(_settings.Current);
+        SaveAndNotifySettings();
+    }
+
+    private void OnQuietHoursToggled(object sender, RoutedEventArgs e)
+    {
+        _settings.Current.QuietHoursEnabled = QuietHoursToggle.IsChecked == true;
+        QuietHoursPanel.Visibility = _settings.Current.QuietHoursEnabled ? Visibility.Visible : Visibility.Collapsed;
+        SaveAndNotifySettings();
+    }
+
+    private void OnQuietHoursInputChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressInputEvents) return;
+        if (!TryParseInt(QuietStartHourBox.Text, out int sh) || sh is < 0 or > 23 ||
+            !TryParseInt(QuietStartMinBox.Text, out int sm) || sm is < 0 or > 59 ||
+            !TryParseInt(QuietEndHourBox.Text, out int eh) || eh is < 0 or > 23 ||
+            !TryParseInt(QuietEndMinBox.Text, out int em) || em is < 0 or > 59)
+        {
+            QuietHoursHintText.Text = "ساعت باید بین ۰ تا ۲۳ و دقیقه بین ۰ تا ۵۹ باشد.";
+            QuietHoursHintText.SetResourceReference(TextBlock.ForegroundProperty, "HolidayTextBrush");
+            return;
+        }
+
+        _settings.Current.QuietHoursStartHour = sh;
+        _settings.Current.QuietHoursStartMinute = sm;
+        _settings.Current.QuietHoursEndHour = eh;
+        _settings.Current.QuietHoursEndMinute = em;
+        _settings.Save();
+        QuietHoursHintText.Text = sh == eh && sm == em
+            ? "ساعت شروع و پایان نباید یکسان باشد."
+            : "در این بازه یادآورها بی‌صدا و بدون پرش در تب زنگوله ثبت می‌شوند.";
+        QuietHoursHintText.SetResourceReference(TextBlock.ForegroundProperty, sh == eh && sm == em ? "HolidayTextBrush" : "TextMutedBrush");
+        RefreshDndVisuals();
+        SettingsChanged?.Invoke();
+    }
+
+    public void RefreshDndVisuals()
+    {
+        QuietModeState q = _quietMode.Evaluate(
+            _settings.Current,
+            DateTime.UtcNow,
+            _clock.GetIranNow(),
+            out bool expired);
+        if (expired) _settings.Save();
+
+        NotesDndBtn.Tag = q.IsActive ? "Active" : null;
+        NotesDndBtn.ToolTip = q.IsActive
+            ? $"حالت مزاحم نشو فعال — {q.Label}"
+            : "حالت مزاحم نشو (سکوت اعلان‌ها)";
+        NotesDndStatusText.Text = q.Label;
+        DndEffectiveStatusText.Text = $"وضعیت فعلی: {q.Label}";
+        DndEffectiveStatusText.SetResourceReference(
+            TextBlock.ForegroundProperty,
+            q.IsActive ? "DndAccentBrush" : "TextMutedBrush");
+
+        bool isMorningPreset = q.Reason == QuietModeReason.ManualTimed &&
+                               q.UntilIranTime is DateTime u && u.Hour == 8 && u.Minute == 0;
+        QuickDndOffBtn.Tag = !_settings.Current.DndEnabled ? "Active" : null;
+        QuickDndOnBtn.Tag = _settings.Current.DndEnabled && _settings.Current.DndUntilUtc is null ? "Active" : null;
+        QuickDndMorningBtn.Tag = isMorningPreset ? "Active" : null;
+        QuickDnd1hBtn.Tag = q.Reason == QuietModeReason.ManualTimed && !isMorningPreset ? "Active" : null;
+        SettingsDndMorningBtn.Tag = isMorningPreset ? "Active" : null;
+        SettingsDnd1hBtn.Tag = q.Reason == QuietModeReason.ManualTimed && !isMorningPreset ? "Active" : null;
+        DndManualToggle.IsChecked = _settings.Current.DndEnabled;
+    }
+
+    private void SyncQuietHoursControls()
+    {
+        AppSettings s = _settings.Current;
+        AutoWindowsDndToggle.IsChecked = s.AutoRespectWindowsDnd;
+        QuietHoursToggle.IsChecked = s.QuietHoursEnabled;
+        QuietHoursPanel.Visibility = s.QuietHoursEnabled ? Visibility.Visible : Visibility.Collapsed;
+
+        _suppressInputEvents = true;
+        QuietStartHourBox.Text = PersianCalendarEngine.ToPersianDigits(s.QuietHoursStartHour, "00");
+        QuietStartMinBox.Text = PersianCalendarEngine.ToPersianDigits(s.QuietHoursStartMinute, "00");
+        QuietEndHourBox.Text = PersianCalendarEngine.ToPersianDigits(s.QuietHoursEndHour, "00");
+        QuietEndMinBox.Text = PersianCalendarEngine.ToPersianDigits(s.QuietHoursEndMinute, "00");
+        _suppressInputEvents = false;
+
+        RefreshDndVisuals();
     }
 
     private void ShowMiniToast(string message)
@@ -1774,7 +2241,10 @@ public partial class CalendarFlyoutWindow : Window
         IntlEventsToggle.IsChecked = s.ShowInternationalEvents;
         ReminderSoundToggle.IsChecked = s.EnableReminderSound;
         AutoUpdateToggle.IsChecked = s.AutoCheckUpdates;
+        SyncQuietHoursControls();
 
+        string verShort = $"{_updates.CurrentVersion.Major}.{_updates.CurrentVersion.Minor}";
+        FooterVersionText.Text = $"وین‌گاه {PersianCalendarEngine.ToPersianDigits(verShort)}";
         UpdateCurrentVersionText.Text = $"نسخه فعلی: {PersianCalendarEngine.ToPersianDigits(_updates.CurrentVersionDisplay)}";
         RefreshUpdateControls(_updates.AvailableUpdate ?? _pendingUpdate);
 
@@ -1844,6 +2314,7 @@ public partial class CalendarFlyoutWindow : Window
         s.ShowAncientEvents = AncientEventsToggle.IsChecked == true;
         s.ShowInternationalEvents = IntlEventsToggle.IsChecked == true;
         s.EnableReminderSound = ReminderSoundToggle.IsChecked == true;
+        s.AutoRespectWindowsDnd = AutoWindowsDndToggle.IsChecked == true;
         s.AutoCheckUpdates = AutoUpdateToggle.IsChecked == true;
 
         bool newHotkeyEnabled = HotkeyEnabledToggle.IsChecked == true;
@@ -2077,11 +2548,24 @@ public partial class CalendarFlyoutWindow : Window
             return;
         }
 
+        if (e.Key == Key.F && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        {
+            if (_activeTab != 0) SwitchTab(0);
+            ShowSideSearch();
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Escape)
         {
             if (_isComposerOpen)
             {
                 OnComposerCancelClicked(this, new RoutedEventArgs());
+            }
+            else if (_isSearchOpen)
+            {
+                HideSideCard();
+                RenderMonthGrid();
             }
             else if (_isMonthPickerOpen)
             {

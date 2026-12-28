@@ -100,6 +100,32 @@
 
             <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="6,4"/>
 
+            <Button Style="{StaticResource MenuItemBtn}" Click="OnToggleDnd">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="حالت مزاحم نشو" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="DndStatusHintText"
+                                   Text=""
+                                   FontSize="10"
+                                   Opacity="0.82"
+                                   Foreground="{DynamicResource DndAccentBrush}"
+                                   Margin="6,0,0,0"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <TextBlock x:Name="DndCheck"
+                               Grid.Column="1"
+                               Text="✓"
+                               FontWeight="Bold"
+                               Foreground="{DynamicResource DndAccentBrush}"
+                               VerticalAlignment="Center"
+                               Visibility="Hidden"/>
+                </Grid>
+            </Button>
+
             <Button Style="{StaticResource MenuItemBtn}" Click="OnToggleTaskbarWidget">
                 <Grid>
                     <Grid.ColumnDefinitions>

@@ -13,9 +13,11 @@ public partial class ReminderToastWindow : Window
 {
     private DateNoteItem? _activeNote;
     private ShamsiDate _activeDate;
+    private bool _isDismissing;
 
     public event Action<DateNoteItem, ShamsiDate>? CompletedRequested;
     public event Action<DateNoteItem>? SnoozeRequested;
+    public event Action? Dismissed;
 
     public ReminderToastWindow()
     {
@@ -42,6 +44,10 @@ public partial class ReminderToastWindow : Window
         PersianCalendarEngine calendar,
         bool playSound)
     {
+        _isDismissing = false;
+        BeginAnimation(OpacityProperty, null);
+        ToastSlide.BeginAnimation(TranslateTransform.YProperty, null);
+
         _activeNote = note;
         _activeDate = shamsiToday;
 
@@ -87,13 +93,23 @@ public partial class ReminderToastWindow : Window
 
     private void DismissSmooth()
     {
+        if (_isDismissing) return;
+        _isDismissing = true;
+
         var fade = new DoubleAnimation(Opacity, 0, TimeSpan.FromMilliseconds(150));
-        fade.Completed += (_, _) => Hide();
+        fade.Completed += (_, _) =>
+        {
+            if (!_isDismissing) return;
+            _isDismissing = false;
+            Hide();
+            Dismissed?.Invoke();
+        };
         BeginAnimation(OpacityProperty, fade);
     }
 
     private void OnCompleteClicked(object sender, RoutedEventArgs e)
     {
+        if (_isDismissing) return;
         if (_activeNote is not null)
             CompletedRequested?.Invoke(_activeNote, _activeDate);
         DismissSmooth();
@@ -101,6 +117,7 @@ public partial class ReminderToastWindow : Window
 
     private void OnSnoozeClicked(object sender, RoutedEventArgs e)
     {
+        if (_isDismissing) return;
         if (_activeNote is not null)
             SnoozeRequested?.Invoke(_activeNote);
         DismissSmooth();

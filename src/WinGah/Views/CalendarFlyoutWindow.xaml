@@ -363,18 +363,31 @@
                                     </Button>
                                 </StackPanel>
 
-                                <Button x:Name="GoTodayBtn"
-                                        Grid.Column="1"
-                                        Style="{StaticResource SoftPillButton}"
-                                        Content="امروز"
-                                        Padding="12,4"
-                                        FontSize="11.5"
-                                        FontWeight="SemiBold"
-                                        Foreground="{DynamicResource AccentBrush}"
-                                        BorderBrush="{DynamicResource AccentSoftBrush}"
-                                        Background="{DynamicResource AccentSoftBrush}"
-                                        Click="OnGoTodayClicked"
-                                        VerticalAlignment="Center"/>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="GoTodayBtn"
+                                            Style="{StaticResource SoftPillButton}"
+                                            Content="امروز"
+                                            Padding="12,4"
+                                            FontSize="11.5"
+                                            FontWeight="SemiBold"
+                                            Foreground="{DynamicResource AccentBrush}"
+                                            BorderBrush="{DynamicResource AccentSoftBrush}"
+                                            Background="{DynamicResource AccentSoftBrush}"
+                                            Margin="0,0,5,0"
+                                            Click="OnGoTodayClicked"
+                                            VerticalAlignment="Center"/>
+
+                                    <Button x:Name="SearchOpenBtn"
+                                            Style="{StaticResource IconPillButton}"
+                                            Width="30" Height="30"
+                                            ToolTip="جستجو در مناسبت‌ها و یادداشت‌ها (Ctrl+F)"
+                                            Click="OnToggleSearchSideCard">
+                                        <Path Width="14" Height="14" Stretch="Uniform"
+                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              StrokeThickness="1.75" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                              Data="M8.5,2.5 A6,6 0 1 0 8.5,14.5 A6,6 0 1 0 8.5,2.5 Z M13,13 L17.5,17.5"/>
+                                    </Button>
+                                </StackPanel>
                             </Grid>
 
                             <!-- Subtle bottom hint -->
@@ -826,7 +839,7 @@
 
                         <!-- ==================== TAB 4: NOTES & REMINDERS OVERVIEW ==================== -->
                         <DockPanel x:Name="NotesViewPanel" Visibility="Collapsed">
-                            <Grid DockPanel.Dock="Top" Margin="0,0,0,9">
+                            <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
@@ -836,16 +849,96 @@
                                            FontSize="14.5" FontWeight="Bold"
                                            VerticalAlignment="Center"
                                            Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                <Button Grid.Column="1"
-                                        Style="{StaticResource SoftPillButton}"
-                                        Content="+ یادآور امروز"
-                                        Padding="10,4"
-                                        FontSize="11"
-                                        Foreground="{DynamicResource AccentBrush}"
-                                        BorderBrush="{DynamicResource AccentSoftBrush}"
-                                        Background="{DynamicResource AccentSoftBrush}"
-                                        Click="OnQuickAddTodayReminder"/>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="NotesDndBtn"
+                                            Style="{StaticResource IconPillButton}"
+                                            Width="29" Height="29"
+                                            Margin="0,0,5,0"
+                                            ToolTip="حالت مزاحم نشو (سکوت اعلان‌ها)"
+                                            Click="OnToggleNotesDndPanel">
+                                        <Path Width="13.5" Height="13.5" Stretch="Uniform"
+                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              Data="M12.5,2.5 A7.5,7.5 0 1 0 18.2,14.6 A6.1,6.1 0 1 1 12.5,2.5 Z"/>
+                                    </Button>
+                                    <Button Style="{StaticResource SoftPillButton}"
+                                            Content="+ یادآور امروز"
+                                            Padding="10,4"
+                                            FontSize="11"
+                                            Foreground="{DynamicResource AccentBrush}"
+                                            BorderBrush="{DynamicResource AccentSoftBrush}"
+                                            Background="{DynamicResource AccentSoftBrush}"
+                                            Click="OnQuickAddTodayReminder"/>
+                                </StackPanel>
                             </Grid>
+
+                            <!-- Collapsible DND Quick Control Strip -->
+                            <Border x:Name="NotesDndQuickBar"
+                                    DockPanel.Dock="Top"
+                                    Visibility="Collapsed"
+                                    CornerRadius="12"
+                                    Background="{DynamicResource DndSoftBrush}"
+                                    BorderBrush="{DynamicResource DndBorderBrush}"
+                                    BorderThickness="1"
+                                    Padding="9,7"
+                                    Margin="0,0,0,8">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0"
+                                                   Text="حالت مزاحم نشو (اعلان‌ها بی‌صدا ثبت می‌شوند)"
+                                                   FontSize="10.4"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource DndAccentBrush}"
+                                                   VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="NotesDndStatusText"
+                                                   Grid.Column="1"
+                                                   Text="عادی"
+                                                   FontSize="9.8"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   VerticalAlignment="Center"/>
+                                    </Grid>
+                                    <UniformGrid Columns="4">
+                                        <Button x:Name="QuickDndOffBtn" Style="{StaticResource SoftPillButton}" Content="خاموش" FontSize="10.2" Padding="4,3.5" Margin="0,0,3,0" Click="OnQuickDndOff"/>
+                                        <Button x:Name="QuickDnd1hBtn" Style="{StaticResource SoftPillButton}" Content="۱ ساعت" FontSize="10.2" Padding="4,3.5" Margin="1.5,0" Click="OnQuickDnd1Hour"/>
+                                        <Button x:Name="QuickDndMorningBtn" Style="{StaticResource SoftPillButton}" Content="تا ۰۸:۰۰" FontSize="10.2" Padding="4,3.5" Margin="1.5,0" Click="OnQuickDndMorning"/>
+                                        <Button x:Name="QuickDndOnBtn" Style="{StaticResource SoftPillButton}" Content="روشن" FontSize="10.2" Padding="4,3.5" Margin="3,0,0,0" Click="OnQuickDndOn"/>
+                                    </UniformGrid>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Missed-during-Quiet-Mode Banner -->
+                            <Border x:Name="NotesMissedBanner"
+                                    DockPanel.Dock="Top"
+                                    Visibility="Collapsed"
+                                    CornerRadius="11"
+                                    Background="{DynamicResource DndSoftBrush}"
+                                    BorderBrush="{DynamicResource DndBorderBrush}"
+                                    BorderThickness="1"
+                                    Padding="10,7"
+                                    Margin="0,0,0,8">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="NotesMissedBannerText"
+                                               Grid.Column="0"
+                                               Text="۱ یادآور در حالت سکوت ثبت شد"
+                                               FontSize="10.8"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource DndAccentBrush}"
+                                               VerticalAlignment="Center"/>
+                                    <Button Grid.Column="1"
+                                            Style="{StaticResource SoftPillButton}"
+                                            Content="خوانده شد"
+                                            FontSize="10.2"
+                                            Padding="9,3"
+                                            Click="OnClearAllMissedClicked"/>
+                                </Grid>
+                            </Border>
 
                             <Border DockPanel.Dock="Top" CornerRadius="12" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="4" Margin="0,0,0,10">
                                 <UniformGrid Columns="3">
@@ -1148,7 +1241,97 @@
                                     </StackPanel>
                                 </Border>
 
-                                <!-- SECTION 5: AUTO-UPDATE FROM GITHUB -->
+                                <!-- SECTION 5: DO NOT DISTURB / QUIET HOURS -->
+                                <TextBlock Text="حالت مزاحم نشو (سکوت)" FontSize="12" FontWeight="Bold"
+                                           Foreground="{DynamicResource AccentBrush}" Margin="2,1,0,6"/>
+
+                                <Border CornerRadius="12" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="11,9" Margin="0,0,0,9">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
+                                                <TextBlock Text="حالت مزاحم نشو دستی" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                <TextBlock x:Name="DndEffectiveStatusText" Text="وضعیت فعلی: عادی" FontSize="10" Margin="0,1.5,0,0" Foreground="{DynamicResource TextMutedBrush}"/>
+                                            </StackPanel>
+                                            <CheckBox x:Name="DndManualToggle" Grid.Column="1" Style="{StaticResource FluentToggleSwitch}" Click="OnDndManualToggled"/>
+                                        </Grid>
+
+                                        <UniformGrid Columns="2" Margin="0,0,0,8">
+                                            <Button x:Name="SettingsDnd1hBtn" Style="{StaticResource SoftPillButton}" Content="سکوت ۱ ساعته" FontSize="10.6" Padding="6,4.5" Margin="0,0,3,0" Click="OnQuickDnd1Hour"/>
+                                            <Button x:Name="SettingsDndMorningBtn" Style="{StaticResource SoftPillButton}" Content="سکوت تا ۰۸:۰۰ تهران" FontSize="10.6" Padding="6,4.5" Margin="3,0,0,0" Click="OnQuickDndMorning"/>
+                                        </UniformGrid>
+
+                                        <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,8"/>
+
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="هماهنگی خودکار با Focus و تمام‌صفحه ویندوز" FontSize="11.2" TextWrapping="Wrap" Margin="0,0,8,0" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                            <CheckBox x:Name="AutoWindowsDndToggle" Grid.Column="1" Style="{StaticResource FluentToggleSwitch}" Click="OnSettingToggled"/>
+                                        </Grid>
+
+                                        <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,8"/>
+
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="ساعات سکوت شبانه (به وقت تهران)" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                            <CheckBox x:Name="QuietHoursToggle" Grid.Column="1" Style="{StaticResource FluentToggleSwitch}" Click="OnQuietHoursToggled"/>
+                                        </Grid>
+
+                                        <StackPanel x:Name="QuietHoursPanel" Visibility="Collapsed" Margin="0,9,0,0">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="10"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+
+                                                <!-- Start Time Pair -->
+                                                <Border Grid.Column="0" CornerRadius="10" Background="{DynamicResource InputBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="6,4">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="از" FontSize="10.8" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="2,0,6,0"/>
+                                                        <StackPanel Grid.Column="1" Orientation="Horizontal" FlowDirection="LeftToRight" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                            <TextBox x:Name="QuietStartHourBox" Style="{StaticResource GlassTextBox}" Width="40" Height="26" BorderThickness="0" Background="Transparent" FontSize="12.5" FontWeight="SemiBold" TextChanged="OnQuietHoursInputChanged"/>
+                                                            <TextBlock Text=":" FontSize="13.5" FontWeight="Bold" VerticalAlignment="Center" Margin="1,0,1,1" Foreground="{DynamicResource AccentBrush}"/>
+                                                            <TextBox x:Name="QuietStartMinBox" Style="{StaticResource GlassTextBox}" Width="40" Height="26" BorderThickness="0" Background="Transparent" FontSize="12.5" FontWeight="SemiBold" TextChanged="OnQuietHoursInputChanged"/>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+
+                                                <!-- End Time Pair -->
+                                                <Border Grid.Column="2" CornerRadius="10" Background="{DynamicResource InputBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="6,4">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="تا" FontSize="10.8" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="2,0,6,0"/>
+                                                        <StackPanel Grid.Column="1" Orientation="Horizontal" FlowDirection="LeftToRight" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                            <TextBox x:Name="QuietEndHourBox" Style="{StaticResource GlassTextBox}" Width="40" Height="26" BorderThickness="0" Background="Transparent" FontSize="12.5" FontWeight="SemiBold" TextChanged="OnQuietHoursInputChanged"/>
+                                                            <TextBlock Text=":" FontSize="13.5" FontWeight="Bold" VerticalAlignment="Center" Margin="1,0,1,1" Foreground="{DynamicResource AccentBrush}"/>
+                                                            <TextBox x:Name="QuietEndMinBox" Style="{StaticResource GlassTextBox}" Width="40" Height="26" BorderThickness="0" Background="Transparent" FontSize="12.5" FontWeight="SemiBold" TextChanged="OnQuietHoursInputChanged"/>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </Grid>
+                                            <TextBlock x:Name="QuietHoursHintText" Text="در این بازه یادآورها بی‌صدا و بدون پرش در تب زنگوله ثبت می‌شوند." FontSize="9.8" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- SECTION 6: AUTO-UPDATE FROM GITHUB -->
                                 <TextBlock Text="به‌روزرسانی خودکار" FontSize="12" FontWeight="Bold"
                                            Foreground="{DynamicResource AccentBrush}" Margin="2,1,0,6"/>
 
@@ -1248,7 +1431,8 @@
                                                       Data="M12,2 A10,10 0 0 0 8.84,21.49 C9.34,21.58 9.52,21.27 9.52,21.01 C9.52,20.77 9.51,20.14 9.51,19.31 C6.73,19.91 6.14,17.97 6.14,17.97 C5.68,16.81 5.03,16.5 5.03,16.5 C4.12,15.88 5.1,15.9 5.1,15.9 C6.1,15.97 6.63,16.93 6.63,16.93 C7.52,18.45 8.97,18.01 9.54,17.76 C9.63,17.11 9.89,16.67 10.17,16.42 C7.95,16.17 5.62,15.31 5.62,11.47 C5.62,10.38 6.01,9.48 6.65,8.79 C6.55,8.54 6.2,7.5 6.75,6.15 C6.75,6.15 7.59,5.88 9.5,7.17 C10.3,6.95 11.15,6.84 12,6.84 C12.85,6.84 13.7,6.95 14.5,7.17 C16.41,5.88 17.25,6.15 17.25,6.15 C17.8,7.5 17.45,8.54 17.35,8.79 C17.99,9.48 18.38,10.38 18.38,11.47 C18.38,15.32 16.04,16.16 13.81,16.41 C14.17,16.72 14.5,17.33 14.5,18.26 C14.5,19.6 14.49,20.68 14.49,21.01 C14.49,21.27 14.67,21.59 15.18,21.49 A10,10 0 0 0 12,2 Z"/>
                                             </Button>
 
-                                            <TextBlock Text="وین‌گاه ۱.۱"
+                                            <TextBlock x:Name="FooterVersionText"
+                                                       Text="وین‌گاه ۱.۲"
                                                        FontSize="10.8"
                                                        VerticalAlignment="Center"
                                                        Foreground="{DynamicResource TextMutedBrush}"/>
@@ -1655,6 +1839,120 @@
                                        Foreground="{DynamicResource HolidayTextBrush}"
                                        Margin="2,2,2,0"/>
                         </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+
+                <!-- SIDE VIEW C: DEDICATED SEARCH PANEL (EVENTS & PERSONAL NOTES) -->
+                <DockPanel x:Name="SideSearchView" Visibility="Collapsed">
+                    <!-- Search Header -->
+                    <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                            <TextBlock Text="جستجو"
+                                       FontSize="14.5"
+                                       FontWeight="Bold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"/>
+                            <TextBlock Text="در مناسبت‌ها و یادداشت‌های شخصی"
+                                       FontSize="10.6"
+                                       Margin="0,2,0,0"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        </StackPanel>
+
+                        <Button Grid.Column="1"
+                                Style="{StaticResource IconPillButton}"
+                                Width="26" Height="26"
+                                VerticalAlignment="Top"
+                                ToolTip="بستن جستجو"
+                                Click="OnCloseSideCard">
+                            <Path Width="9" Height="9" Stretch="Uniform"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.8" StrokeStartLineCap="Round"
+                                  Data="M1,1 L9,9 M9,1 L1,9"/>
+                        </Button>
+                    </Grid>
+
+                    <!-- Clear Glass Search Input with Inline Icon, Placeholder & Clear Button -->
+                    <Grid DockPanel.Dock="Top" Margin="0,0,0,9">
+                        <TextBox x:Name="SearchQueryBox"
+                                 Style="{StaticResource GlassTextBox}"
+                                 Height="36"
+                                 HorizontalContentAlignment="Left"
+                                 Padding="30,0,28,0"
+                                 TextChanged="OnSearchQueryChanged"
+                                 KeyDown="OnSearchQueryKeyDown"/>
+
+                        <!-- Search magnifying glass icon (start edge in RTL = right) -->
+                        <Path Width="13" Height="13" Stretch="Uniform"
+                              HorizontalAlignment="Left"
+                              VerticalAlignment="Center"
+                              Margin="10,0,0,0"
+                              IsHitTestVisible="False"
+                              Stroke="{DynamicResource TextMutedBrush}"
+                              StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Data="M8.5,2.5 A6,6 0 1 0 8.5,14.5 A6,6 0 1 0 8.5,2.5 Z M13,13 L17.5,17.5"/>
+
+                        <!-- Placeholder text -->
+                        <TextBlock x:Name="SearchPlaceholderText"
+                                   Text="مثلاً: نوروز، عید فطر، تولد..."
+                                   FontSize="11.2"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   VerticalAlignment="Center"
+                                   HorizontalAlignment="Left"
+                                   Margin="31,0,28,0"
+                                   IsHitTestVisible="False"/>
+
+                        <!-- Clear button (end edge in RTL = left) -->
+                        <Button x:Name="SearchClearBtn"
+                                Visibility="Collapsed"
+                                Style="{StaticResource IconPillButton}"
+                                Width="22" Height="22"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                Margin="0,0,5,0"
+                                ToolTip="پاک کردن جستجو"
+                                Click="OnSearchClearClicked">
+                            <Path Width="7.5" Height="7.5" Stretch="Uniform"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.8" StrokeStartLineCap="Round"
+                                  Data="M1,1 L8,8 M8,1 L1,8"/>
+                        </Button>
+                    </Grid>
+
+                    <!-- Scope Segmented Filter Pills (Always clear what is being searched!) -->
+                    <Border DockPanel.Dock="Top"
+                            CornerRadius="11"
+                            Background="{DynamicResource SurfaceBgBrush}"
+                            BorderBrush="{DynamicResource SubtleBorderBrush}"
+                            BorderThickness="1"
+                            Padding="3.5"
+                            Margin="0,0,0,9">
+                        <UniformGrid Columns="3">
+                            <Button x:Name="SearchScopeAllBtn" Style="{StaticResource SegmentedTabButton}" Content="همه" Padding="6,5" FontSize="11" Click="OnSearchScopeAll"/>
+                            <Button x:Name="SearchScopeEventsBtn" Style="{StaticResource SegmentedTabButton}" Content="مناسبت‌ها" Padding="6,5" FontSize="11" Click="OnSearchScopeEvents"/>
+                            <Button x:Name="SearchScopeNotesBtn" Style="{StaticResource SegmentedTabButton}" Content="یادداشت‌ها" Padding="6,5" FontSize="11" Click="OnSearchScopeNotes"/>
+                        </UniformGrid>
+                    </Border>
+
+                    <!-- Quick Suggestion Chips (shown only when search query is empty) -->
+                    <WrapPanel x:Name="SearchSuggestionsPanel"
+                               DockPanel.Dock="Top"
+                               Margin="0,0,0,8"/>
+
+                    <!-- Live Summary / Section Header -->
+                    <TextBlock x:Name="SearchSummaryText"
+                               DockPanel.Dock="Top"
+                               Text="تعطیلات رسمی پیشِ رو"
+                               FontSize="10.8"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource AccentBrush}"
+                               Margin="2,0,2,7"/>
+
+                    <!-- Scrollable Search Results -->
+                    <ScrollViewer x:Name="SearchResultsScroller" VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="SearchResultsListPanel" Margin="0,0,5,0"/>
                     </ScrollViewer>
                 </DockPanel>
             </Grid>

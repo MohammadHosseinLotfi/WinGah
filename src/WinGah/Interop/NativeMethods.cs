@@ -61,6 +61,9 @@ internal static class NativeMethods
 
     public const uint MONITOR_DEFAULTTOPRIMARY = 0x00000001;
 
+    // Windows 10/11 Quiet Hours / Do Not Disturb active profile WNF state name
+    public const ulong WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED = 0x0D83063EA3BF1C75UL;
+
     public delegate void WinEventDelegate(
         IntPtr hWinEventHook,
         uint eventType,
@@ -251,6 +254,15 @@ internal static class NativeMethods
 
     [DllImport("shell32.dll")]
     public static extern int SHQueryUserNotificationState(out QUERY_USER_NOTIFICATION_STATE pquns);
+
+    [DllImport("ntdll.dll")]
+    public static extern int NtQueryWnfStateData(
+        ref ulong stateName,
+        IntPtr typeId,
+        IntPtr explicitScope,
+        out uint changeStamp,
+        byte[] buffer,
+        ref uint bufferSize);
 
     [DllImport("gdi32.dll")]
     public static extern IntPtr CreateDIBSection(

@@ -11,6 +11,7 @@ public partial class TrayMenuWindow : Window
     public event Action? OpenSettingsRequested;
     public event Action? CopyNumericRequested;
     public event Action? CopyLongRequested;
+    public event Action? ToggleDndRequested;
     public event Action? ToggleTaskbarWidgetRequested;
     public event Action? ToggleStartupRequested;
     public event Action? ExitRequested;
@@ -34,12 +35,16 @@ public partial class TrayMenuWindow : Window
         string longSample,
         string hotkeyHint,
         bool showTaskbarWidget,
-        bool startWithWindows)
+        bool startWithWindows,
+        bool isManualDndChecked = false,
+        string dndHint = "")
     {
         HeaderDateText.Text = headerDate;
         CopyNumericText.Text = $"کپی تاریخ ({numericSample})";
         CopyLongText.Text = $"کپی حروفی ({longSample})";
         HotkeyHintText.Text = hotkeyHint;
+        DndCheck.Visibility = isManualDndChecked ? Visibility.Visible : Visibility.Hidden;
+        DndStatusHintText.Text = !string.IsNullOrWhiteSpace(dndHint) ? $"({dndHint})" : "";
         TaskbarCheck.Visibility = showTaskbarWidget ? Visibility.Visible : Visibility.Hidden;
         StartupCheck.Visibility = startWithWindows ? Visibility.Visible : Visibility.Hidden;
 
@@ -103,6 +108,12 @@ public partial class TrayMenuWindow : Window
     {
         Hide();
         CopyLongRequested?.Invoke();
+    }
+
+    private void OnToggleDnd(object sender, RoutedEventArgs e)
+    {
+        Hide();
+        ToggleDndRequested?.Invoke();
     }
 
     private void OnToggleTaskbarWidget(object sender, RoutedEventArgs e)

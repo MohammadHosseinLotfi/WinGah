@@ -26,6 +26,12 @@ public sealed class DateNoteItem
     /// </summary>
     public int CompletedYear { get; set; }
 
+    /// <summary>
+    /// True when this reminder reached its scheduled time while Do Not Disturb / Quiet Hours was active
+    /// and has not yet been acknowledged or completed by the user.
+    /// </summary>
+    public bool IsMissedUnread { get; set; }
+
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 
     public bool IsCompletedForDate(ShamsiDate date)

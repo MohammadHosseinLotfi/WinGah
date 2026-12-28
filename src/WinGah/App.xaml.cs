@@ -28,6 +28,11 @@ public partial class App : Application
     private TrayIconService _tray = null!;
     private TaskbarPositionService _taskbarPos = null!;
     private UpdateService _updates = null!;
+    private SearchService _search = null!;
+    private QuietModeService _quietMode = null!;
+
+    private readonly Queue<(DateNoteItem Note, ShamsiDate Date)> _pendingReminderToasts = new();
+    private bool _isReminderToastShowing;
 
     private TaskbarClockWindow _taskbarWindow = null!;
     private CalendarFlyoutWindow _flyoutWindow = null!;
@@ -80,6 +85,8 @@ public partial class App : Application
         _tray = new TrayIconService();
         _taskbarPos = new TaskbarPositionService();
         _updates = new UpdateService();
+        _search = new SearchService(_calendar, _events, _notes);
+        _quietMode = new QuietModeService();
 
         // Apply initial theme
         DateOnly today = _clock.GetIranToday();
@@ -104,13 +111,14 @@ public partial class App : Application
 
         // Create windows
         _taskbarWindow = new TaskbarClockWindow();
-        _flyoutWindow = new CalendarFlyoutWindow(_clock, _calendar, _events, _notes, _settings, _themes, _hotkey, _updates);
+        _flyoutWindow = new CalendarFlyoutWindow(_clock, _calendar, _events, _notes, _settings, _themes, _hotkey, _updates, _search, _quietMode);
         _trayMenu = new TrayMenuWindow();
         _reminderToast = new ReminderToastWindow();
         _updateToast = new UpdateToastWindow();
 
         _reminderToast.CompletedRequested += (note, date) => _notes.SetCompleted(note.Id, date, true);
         _reminderToast.SnoozeRequested += note => _notes.Snooze(note.Id, _clock.GetIranNow(), 10);
+        _reminderToast.Dismissed += OnReminderToastDismissed;
 
         _updateToast.InstallRequested += HandleInstallUpdateAsync;
         _updateToast.LaterRequested += tag =>
@@ -138,6 +146,16 @@ public partial class App : Application
         _trayMenu.OpenSettingsRequested += () => OpenFlyoutTab(3);
         _trayMenu.CopyNumericRequested += CopyTodayNumeric;
         _trayMenu.CopyLongRequested += CopyTodayShort;
+        _trayMenu.ToggleDndRequested += () =>
+        {
+            QuietModeState q = _quietMode.Evaluate(_settings.Current, DateTime.UtcNow, _clock.GetIranNow(), out _);
+            if (_settings.Current.DndEnabled || q.Reason is QuietModeReason.Manual or QuietModeReason.ManualTimed)
+                QuietModeService.Disable(_settings.Current);
+            else
+                QuietModeService.EnableIndefinite(_settings.Current);
+            _settings.Save();
+            _flyoutWindow.RefreshDndVisuals();
+        };
         _trayMenu.ToggleTaskbarWidgetRequested += () =>
         {
             _settings.Current.ShowTaskbarWidget = !_settings.Current.ShowTaskbarWidget;
@@ -322,11 +340,19 @@ public partial class App : Application
             _flyoutWindow.RefreshLiveClock();
         }
 
-        // Check Tehran-time reminders & active snoozes
-        var dueReminders = _notes.CheckDueReminders(iranNow, s);
-        if (dueReminders.Count > 0)
+        // Check Tehran-time reminders & active snoozes with 0% overhead when nothing is due and single atomic save!
+        if (_notes.HasPotentialDueReminders(iranNow, s))
         {
-            _reminderToast.ShowReminder(dueReminders[0], s, _calendar, _settings.Current.EnableReminderSound);
+            QuietModeState q = _quietMode.Evaluate(_settings.Current, DateTime.UtcNow, iranNow, out bool expired);
+            if (expired) _settings.Save();
+
+            var dueReminders = _notes.CheckDueReminders(iranNow, s, markAsMissedUnread: q.IsActive);
+            if (dueReminders.Count > 0 && !q.IsActive)
+            {
+                foreach (DateNoteItem item in dueReminders)
+                    _pendingReminderToasts.Enqueue((item, s));
+                ShowNextQueuedReminderIfIdle();
+            }
         }
     }
 
@@ -392,6 +418,12 @@ public partial class App : Application
             ? GlobalHotkeyService.FormatShortcut(_settings.Current.HotkeyModifiers, _settings.Current.HotkeyVirtualKey)
             : "";
 
+        QuietModeState q = _quietMode.Evaluate(_settings.Current, DateTime.UtcNow, _clock.GetIranNow(), out bool expired);
+        if (expired) _settings.Save();
+
+        bool isManualDnd = q.Reason is QuietModeReason.Manual or QuietModeReason.ManualTimed;
+        string dndHint = q.IsActive && q.Reason != QuietModeReason.Manual ? q.Label : "";
+
         _trayMenu.ShowAtScreenPoint(
             screenX,
             screenY,
@@ -400,7 +432,49 @@ public partial class App : Application
             _calendar.FormatShamsiShort(s),
             hk,
             _settings.Current.ShowTaskbarWidget,
-            _settings.Current.StartWithWindows);
+            _settings.Current.StartWithWindows,
+            isManualDnd,
+            dndHint);
+    }
+
+    private void ShowNextQueuedReminderIfIdle()
+    {
+        if (_isReminderToastShowing || _pendingReminderToasts.Count == 0) return;
+
+        // Re-check Quiet Mode before popping a queued toast (in case user enabled DND while toast #1 was open)
+        QuietModeState q = _quietMode.Evaluate(_settings.Current, DateTime.UtcNow, _clock.GetIranNow(), out bool expired);
+        if (expired) _settings.Save();
+
+        if (q.IsActive)
+        {
+            var deferred = new List<DateNoteItem>(_pendingReminderToasts.Count);
+            while (_pendingReminderToasts.Count > 0)
+            {
+                var (n, d) = _pendingReminderToasts.Dequeue();
+                if (_notes.ContainsItem(n.Id) && !n.IsCompletedForDate(d))
+                    deferred.Add(n);
+            }
+            if (deferred.Count > 0)
+                _notes.MarkItemsAsMissedUnread(deferred);
+            return;
+        }
+
+        while (_pendingReminderToasts.Count > 0)
+        {
+            var (note, date) = _pendingReminderToasts.Dequeue();
+            if (!_notes.ContainsItem(note.Id) || note.IsCompletedForDate(date))
+                continue;
+
+            _isReminderToastShowing = true;
+            _reminderToast.ShowReminder(note, date, _calendar, _settings.Current.EnableReminderSound);
+            return;
+        }
+    }
+
+    private void OnReminderToastDismissed()
+    {
+        _isReminderToastShowing = false;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, ShowNextQueuedReminderIfIdle);
     }
 
     private void CopyTodayNumeric()

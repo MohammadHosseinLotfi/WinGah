@@ -81,6 +81,7 @@ public sealed class NotesRepository
 
     public void AddOrUpdate(DateNoteItem item)
     {
+        item.IsMissedUnread = false;
         int idx = _items.FindIndex(x => x.Id == item.Id);
         if (idx >= 0)
         {
@@ -121,10 +122,53 @@ public sealed class NotesRepository
         }
 
         if (completed)
+        {
+            item.IsMissedUnread = false;
             _snoozed.Remove(id);
+        }
 
         Save();
         NotesChanged?.Invoke();
+    }
+
+    public int MissedUnreadCount
+    {
+        get
+        {
+            int count = 0;
+            for (int i = 0; i < _items.Count; i++)
+            {
+                if (_items[i].IsMissedUnread) count++;
+            }
+            return count;
+        }
+    }
+
+    public bool HasMissedUnread()
+    {
+        for (int i = 0; i < _items.Count; i++)
+        {
+            if (_items[i].IsMissedUnread) return true;
+        }
+        return false;
+    }
+
+    public void ClearMissedUnread(string? id = null)
+    {
+        bool dirty = false;
+        for (int i = 0; i < _items.Count; i++)
+        {
+            if (_items[i].IsMissedUnread && (id is null || _items[i].Id == id))
+            {
+                _items[i].IsMissedUnread = false;
+                dirty = true;
+            }
+        }
+        if (dirty)
+        {
+            Save();
+            NotesChanged?.Invoke();
+        }
     }
 
     public void Snooze(string id, DateTime iranNow, int minutes = 10)
@@ -171,10 +215,55 @@ public sealed class NotesRepository
     }
 
     /// <summary>
+    /// Fast allocation-free, disk-free pre-check used by the 1-second timer before querying OS DND state.
+    /// </summary>
+    public bool HasPotentialDueReminders(DateTime iranNow, ShamsiDate iranToday)
+    {
+        if (_snoozed.Count > 0)
+        {
+            foreach (var kv in _snoozed)
+            {
+                if (iranNow >= kv.Value.FireAtIranTime)
+                    return true;
+            }
+        }
+
+        if (_items.Count == 0) return false;
+
+        string todayKey = $"{iranToday.Year:0000}-{iranToday.Month:00}-{iranToday.Day:00}";
+        int nowMinutes = iranNow.Hour * 60 + iranNow.Minute;
+
+        for (int i = 0; i < _items.Count; i++)
+        {
+            DateNoteItem item = _items[i];
+            if (!item.HasReminder) continue;
+            if (!item.MatchesDate(iranToday)) continue;
+            if (item.IsCompletedForDate(iranToday)) continue;
+            if (string.Equals(item.LastTriggeredKey, todayKey, StringComparison.Ordinal)) continue;
+
+            int delta = nowMinutes - (item.ReminderHour * 60 + item.ReminderMinute);
+            if (delta is >= 0 and <= 5)
+                return true;
+        }
+
+        return false;
+    }
+
+    public bool ContainsItem(string id)
+    {
+        for (int i = 0; i < _items.Count; i++)
+        {
+            if (_items[i].Id == id) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
     /// Checks all reminders strictly against Iran (Tehran) time (UTC+03:30) plus active snoozes.
     /// Triggers if current Tehran time is within [scheduled, scheduled + 5 min] and hasn't fired today yet.
+    /// When <paramref name="markAsMissedUnread"/> is true (e.g. DND active), records due reminders silently so none are lost.
     /// </summary>
-    public List<DateNoteItem> CheckDueReminders(DateTime iranNow, ShamsiDate iranToday)
+    public List<DateNoteItem> CheckDueReminders(DateTime iranNow, ShamsiDate iranToday, bool markAsMissedUnread = false)
     {
         var due = new List<DateNoteItem>();
         string todayKey = $"{iranToday.Year:0000}-{iranToday.Month:00}-{iranToday.Day:00}";
@@ -190,6 +279,11 @@ public sealed class NotesRepository
                 if (iranNow >= kv.Value.FireAtIranTime)
                 {
                     due.Add(kv.Value.Note);
+                    if (markAsMissedUnread)
+                    {
+                        kv.Value.Note.IsMissedUnread = true;
+                        dirty = true;
+                    }
                     firedSnoozes ??= [];
                     firedSnoozes.Add(kv.Key);
                 }
@@ -214,14 +308,38 @@ public sealed class NotesRepository
             if (delta is >= 0 and <= 5)
             {
                 item.LastTriggeredKey = todayKey;
+                if (markAsMissedUnread)
+                    item.IsMissedUnread = true;
                 dirty = true;
                 if (!due.Contains(item))
                     due.Add(item);
             }
         }
 
-        if (dirty) Save();
+        if (dirty)
+        {
+            Save();
+            if (markAsMissedUnread) NotesChanged?.Invoke();
+        }
         return due;
+    }
+
+    public void MarkItemsAsMissedUnread(IEnumerable<DateNoteItem> items)
+    {
+        bool dirty = false;
+        foreach (var item in items)
+        {
+            if (!item.IsMissedUnread)
+            {
+                item.IsMissedUnread = true;
+                dirty = true;
+            }
+        }
+        if (dirty)
+        {
+            Save();
+            NotesChanged?.Invoke();
+        }
     }
 
     public List<UpcomingNoteEntry> GetFilteredEntries(DateOnly iranToday, PersianCalendarEngine cal, int filterMode)
@@ -257,14 +375,15 @@ public sealed class NotesRepository
 
             int daysDiff = occGreg.DayNumber - iranToday.DayNumber;
 
-            if (filterMode == 0 && daysDiff != 0) continue;
-            if (filterMode == 1 && daysDiff < 0) continue;
+            if (filterMode == 0 && daysDiff != 0 && !item.IsMissedUnread) continue;
+            if (filterMode == 1 && daysDiff < 0 && !item.IsMissedUnread) continue;
 
             entries.Add(new UpcomingNoteEntry(item, occGreg, occShamsi, daysDiff));
         }
 
         return entries
             .OrderBy(e => e.Note.IsCompletedForDate(e.NextShamsiDate))
+            .ThenByDescending(e => e.Note.IsMissedUnread)
             .ThenBy(e => e.DaysFromToday < 0 ? 1 : 0)
             .ThenBy(e => e.DaysFromToday < 0 ? -e.DaysFromToday : e.DaysFromToday)
             .ThenBy(e => e.Note.HasReminder ? e.Note.ReminderHour * 60 + e.Note.ReminderMinute : 9999)

@@ -75,6 +75,10 @@ public sealed class ThemeService
         res["BadgeAncientFgBrush"] = MakeSolid(p.BadgeAncientFg);
         res["BadgeIntlBgBrush"] = MakeSolid(p.BadgeIntlBg);
         res["BadgeIntlFgBrush"] = MakeSolid(p.BadgeIntlFg);
+
+        res["DndAccentBrush"] = MakeSolid(p.IsDark ? "#C4B5FD" : "#6D28D9");
+        res["DndSoftBrush"] = MakeSolid(p.IsDark ? "#22A78BFA" : "#1A7C3AED");
+        res["DndBorderBrush"] = MakeSolid(p.IsDark ? "#66A78BFA" : "#557C3AED");
     }
 
     private static Color ParseColor(string hex) => (Color)ColorConverter.ConvertFromString(hex);

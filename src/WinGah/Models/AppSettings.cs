@@ -30,6 +30,15 @@ public sealed class AppSettings
     public bool ShowInternationalEvents { get; set; } = true;
     public bool EnableReminderSound { get; set; } = true;
 
+    public bool DndEnabled { get; set; } = false;
+    public DateTime? DndUntilUtc { get; set; } = null;
+    public bool AutoRespectWindowsDnd { get; set; } = true;
+    public bool QuietHoursEnabled { get; set; } = false;
+    public int QuietHoursStartHour { get; set; } = 23;
+    public int QuietHoursStartMinute { get; set; } = 0;
+    public int QuietHoursEndHour { get; set; } = 8;
+    public int QuietHoursEndMinute { get; set; } = 0;
+
     public bool AutoCheckUpdates { get; set; } = true;
     public string DismissedUpdateVersion { get; set; } = "";
 }

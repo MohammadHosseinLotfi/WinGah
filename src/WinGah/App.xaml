@@ -36,6 +36,9 @@
             <SolidColorBrush x:Key="BadgeAncientFgBrush" Color="#FCD34D"/>
             <SolidColorBrush x:Key="BadgeIntlBgBrush" Color="#2660A5FA"/>
             <SolidColorBrush x:Key="BadgeIntlFgBrush" Color="#93C5FD"/>
+            <SolidColorBrush x:Key="DndAccentBrush" Color="#C4B5FD"/>
+            <SolidColorBrush x:Key="DndSoftBrush" Color="#22A78BFA"/>
+            <SolidColorBrush x:Key="DndBorderBrush" Color="#66A78BFA"/>
 
             <!-- Sleek icon button -->
             <Style x:Key="IconPillButton" TargetType="Button">
@@ -289,7 +292,7 @@
                                     BorderBrush="{TemplateBinding BorderBrush}"
                                     BorderThickness="{TemplateBinding BorderThickness}"
                                     CornerRadius="9">
-                                <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"/>
+                                <ScrollViewer x:Name="PART_ContentHost" Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" VerticalAlignment="Center"/>
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
