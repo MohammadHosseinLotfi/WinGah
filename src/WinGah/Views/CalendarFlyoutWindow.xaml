@@ -26,9 +26,9 @@
         </Grid.RenderTransform>
 
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="386"/>
+            <ColumnDefinition x:Name="RightSlotCol" Width="386"/>
             <ColumnDefinition Width="10"/>
-            <ColumnDefinition Width="300"/>
+            <ColumnDefinition x:Name="LeftSlotCol" Width="300"/>
         </Grid.ColumnDefinitions>
 
         <!-- ==================== MAIN CALENDAR / TOOLS CARD (RIGHT SIDE) ==================== -->

@@ -59,6 +59,7 @@ public partial class CalendarFlyoutWindow : Window
     private readonly DispatcherTimer _searchDebounceTimer;
     private DateTime _lastClosedUtc = DateTime.MinValue;
     private UpdateReleaseInfo? _pendingUpdate;
+    private TaskbarEdge _activeDockEdge = TaskbarEdge.Bottom;
 
     public event Action? SettingsChanged;
     public event Action? ExitRequested;
@@ -148,6 +149,31 @@ public partial class CalendarFlyoutWindow : Window
 
     public void OpenFlyout(double taskbarTopDip, double monitorRightDip, int initialTab = 0)
     {
+        Rect work = SystemParameters.WorkArea;
+        var placement = new TaskbarPlacement(
+            ShouldBeVisible: true,
+            Edge: TaskbarEdge.Bottom,
+            IsCompactVertical: false,
+            TaskbarHwnd: IntPtr.Zero,
+            TrayNotifyHwnd: IntPtr.Zero,
+            LeftDip: 0,
+            TopDip: 0,
+            WidthDip: 0,
+            HeightDip: 0,
+            TaskbarLeftDip: work.Left,
+            TaskbarTopDip: taskbarTopDip > 200 ? taskbarTopDip : work.Bottom,
+            TaskbarRightDip: monitorRightDip > 200 ? monitorRightDip : work.Right,
+            TaskbarBottomDip: SystemParameters.PrimaryScreenHeight,
+            MonitorLeftDip: work.Left,
+            MonitorTopDip: work.Top,
+            MonitorRightDip: monitorRightDip > 200 ? monitorRightDip : work.Right,
+            MonitorBottomDip: SystemParameters.PrimaryScreenHeight,
+            DpiScale: 1.0);
+        OpenFlyout(placement, initialTab);
+    }
+
+    public void OpenFlyout(TaskbarPlacement placement, int initialTab = 0)
+    {
         _isClosingAnim = false;
         _isRecordingHotkey = false;
         UpdateRecordingVisual();
@@ -163,43 +189,130 @@ public partial class CalendarFlyoutWindow : Window
             RenderMonthGrid();
         }
 
+        ApplyFlyoutDockLayout(placement.Edge);
         ApplySeasonalEffectConfig();
         RefreshLiveClock();
         SyncSettingsControls();
         UpdateNotesNavBadge();
         SwitchTab(initialTab);
 
-        // Anchor bottom-right directly above the Windows 11 taskbar
         Rect work = SystemParameters.WorkArea;
-        double rightEdge = monitorRightDip > 200 ? monitorRightDip : work.Right;
-        double bottomEdge = taskbarTopDip > 200 ? taskbarTopDip : work.Bottom;
+        bool hasMonBounds = placement.MonitorRightDip > placement.MonitorLeftDip + 200 &&
+                            placement.MonitorBottomDip > placement.MonitorTopDip + 200;
+        double monLeft = hasMonBounds ? placement.MonitorLeftDip : work.Left;
+        double monTop = hasMonBounds ? placement.MonitorTopDip : work.Top;
+        double monRight = hasMonBounds ? placement.MonitorRightDip : work.Right;
+        double monBottom = hasMonBounds ? placement.MonitorBottomDip : work.Bottom;
 
-        Left = Math.Max(4, rightEdge - Width + 2);
-        Top = Math.Max(4, bottomEdge - Height + 4);
+        double targetLeft;
+        double targetTop;
+        switch (placement.Edge)
+        {
+            case TaskbarEdge.Top:
+                targetLeft = monRight - Width + 2;
+                targetTop = (placement.TaskbarBottomDip > monTop ? placement.TaskbarBottomDip : work.Top) - 4;
+                break;
+
+            case TaskbarEdge.Right:
+                targetLeft = (placement.TaskbarLeftDip > monLeft + 200 ? placement.TaskbarLeftDip : work.Right) - Width + 4;
+                targetTop = monBottom - Height + 4;
+                break;
+
+            case TaskbarEdge.Left:
+                targetLeft = (placement.TaskbarRightDip > monLeft ? placement.TaskbarRightDip : work.Left) - 4;
+                targetTop = monBottom - Height + 4;
+                break;
+
+            default: // Bottom
+                targetLeft = monRight - Width + 2;
+                targetTop = (placement.TaskbarTopDip > monTop + 200 ? placement.TaskbarTopDip : work.Bottom) - Height + 4;
+                break;
+        }
+
+        double maxLeft = Math.Max(monLeft - 4, monRight - Width + 4);
+        double maxTop = Math.Max(monTop - 4, monBottom - Height + 4);
+        Left = Math.Clamp(targetLeft, monLeft - 4, maxLeft);
+        Top = Math.Clamp(targetTop, monTop - 4, maxTop);
+
+        // Clear any prior axis animations cleanly before gliding in from the docked taskbar edge
+        FlyoutSlideTransform.BeginAnimation(TranslateTransform.XProperty, null);
+        FlyoutSlideTransform.BeginAnimation(TranslateTransform.YProperty, null);
+        FlyoutSlideTransform.X = 0;
+        FlyoutSlideTransform.Y = 0;
 
         Opacity = 0;
-        FlyoutSlideTransform.Y = 36;
         Show();
 
         if (_hwnd != IntPtr.Zero)
             NativeMethods.SetForegroundWindow(_hwnd);
         Activate();
 
-        // Smooth bottom-to-top glide + fade-in
-        var slideAnim = new DoubleAnimation(36, 0, TimeSpan.FromMilliseconds(240))
+        var easeOut = new CubicEase { EasingMode = EasingMode.EaseOut };
+        switch (placement.Edge)
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
+            case TaskbarEdge.Top:
+                FlyoutSlideTransform.Y = -30;
+                FlyoutSlideTransform.BeginAnimation(TranslateTransform.YProperty,
+                    new DoubleAnimation(-30, 0, TimeSpan.FromMilliseconds(230)) { EasingFunction = easeOut });
+                break;
+
+            case TaskbarEdge.Right:
+                // In RTL, negative X starts toward the right edge and glides leftward into view
+                FlyoutSlideTransform.X = -28;
+                FlyoutSlideTransform.BeginAnimation(TranslateTransform.XProperty,
+                    new DoubleAnimation(-28, 0, TimeSpan.FromMilliseconds(230)) { EasingFunction = easeOut });
+                break;
+
+            case TaskbarEdge.Left:
+                // In RTL, positive X starts toward the left edge and glides rightward into view
+                FlyoutSlideTransform.X = 28;
+                FlyoutSlideTransform.BeginAnimation(TranslateTransform.XProperty,
+                    new DoubleAnimation(28, 0, TimeSpan.FromMilliseconds(230)) { EasingFunction = easeOut });
+                break;
+
+            default:
+                FlyoutSlideTransform.Y = 36;
+                FlyoutSlideTransform.BeginAnimation(TranslateTransform.YProperty,
+                    new DoubleAnimation(36, 0, TimeSpan.FromMilliseconds(240)) { EasingFunction = easeOut });
+                break;
+        }
+
         var fadeAnim = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(185))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
         };
-
-        FlyoutSlideTransform.BeginAnimation(TranslateTransform.YProperty, slideAnim);
         BeginAnimation(OpacityProperty, fadeAnim);
 
         SeasonalEffects.Start();
         FlyoutVisibilityChanged?.Invoke(true);
+    }
+
+    public void ApplyFlyoutDockLayout(TaskbarEdge edge)
+    {
+        _activeDockEdge = edge;
+
+        bool dockLeft = edge == TaskbarEdge.Left;
+        bool dockTop = edge == TaskbarEdge.Top;
+
+        if (dockLeft)
+        {
+            // In RTL, Column 2 is visually Left (next to Left taskbar) and Column 0 is visually Right (expands inward)
+            RightSlotCol.Width = new GridLength(300);
+            LeftSlotCol.Width = new GridLength(386);
+            Grid.SetColumn(MainCardBorder, 2);
+            Grid.SetColumn(SideCardBorder, 0);
+        }
+        else
+        {
+            RightSlotCol.Width = new GridLength(386);
+            LeftSlotCol.Width = new GridLength(300);
+            Grid.SetColumn(MainCardBorder, 0);
+            Grid.SetColumn(SideCardBorder, 2);
+        }
+
+        VerticalAlignment vAlign = dockTop ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+        MainCardBorder.VerticalAlignment = vAlign;
+        SideCardBorder.VerticalAlignment = vAlign;
     }
 
     public void CloseFlyout()
@@ -213,10 +326,27 @@ public partial class CalendarFlyoutWindow : Window
 
         SeasonalEffects.Stop();
 
-        var slideAnim = new DoubleAnimation(0, 22, TimeSpan.FromMilliseconds(140))
+        var easeIn = new CubicEase { EasingMode = EasingMode.EaseIn };
+        switch (_activeDockEdge)
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
-        };
+            case TaskbarEdge.Top:
+                FlyoutSlideTransform.BeginAnimation(TranslateTransform.YProperty,
+                    new DoubleAnimation(0, -18, TimeSpan.FromMilliseconds(140)) { EasingFunction = easeIn });
+                break;
+            case TaskbarEdge.Right:
+                FlyoutSlideTransform.BeginAnimation(TranslateTransform.XProperty,
+                    new DoubleAnimation(0, -20, TimeSpan.FromMilliseconds(140)) { EasingFunction = easeIn });
+                break;
+            case TaskbarEdge.Left:
+                FlyoutSlideTransform.BeginAnimation(TranslateTransform.XProperty,
+                    new DoubleAnimation(0, 20, TimeSpan.FromMilliseconds(140)) { EasingFunction = easeIn });
+                break;
+            default:
+                FlyoutSlideTransform.BeginAnimation(TranslateTransform.YProperty,
+                    new DoubleAnimation(0, 22, TimeSpan.FromMilliseconds(140)) { EasingFunction = easeIn });
+                break;
+        }
+
         var fadeAnim = new DoubleAnimation(Opacity, 0, TimeSpan.FromMilliseconds(140))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
@@ -231,7 +361,6 @@ public partial class CalendarFlyoutWindow : Window
             }
         };
 
-        FlyoutSlideTransform.BeginAnimation(TranslateTransform.YProperty, slideAnim);
         BeginAnimation(OpacityProperty, fadeAnim);
     }
 
@@ -691,7 +820,8 @@ public partial class CalendarFlyoutWindow : Window
             SideCardBorder.Visibility = Visibility.Visible;
             SideCardBorder.IsHitTestVisible = true;
 
-            var slide = new DoubleAnimation(-26, 0, TimeSpan.FromMilliseconds(220))
+            double startX = _activeDockEdge == TaskbarEdge.Left ? 26 : -26;
+            var slide = new DoubleAnimation(startX, 0, TimeSpan.FromMilliseconds(220))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
             };
@@ -714,7 +844,8 @@ public partial class CalendarFlyoutWindow : Window
         SideDetailsView.Visibility = Visibility.Visible;
         SideCardBorder.IsHitTestVisible = false;
 
-        var slide = new DoubleAnimation(0, -20, TimeSpan.FromMilliseconds(150))
+        double endX = _activeDockEdge == TaskbarEdge.Left ? 20 : -20;
+        var slide = new DoubleAnimation(0, endX, TimeSpan.FromMilliseconds(150))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
         };

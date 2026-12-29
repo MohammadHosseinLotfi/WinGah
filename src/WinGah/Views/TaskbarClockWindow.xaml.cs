@@ -3,6 +3,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using WinGah.Interop;
+using WinGah.Services;
 
 namespace WinGah.Views;
 
@@ -11,6 +12,8 @@ public partial class TaskbarClockWindow : Window
     private bool _isLightTaskbar;
     private bool _isHovered;
     private bool _isFlyoutOpen;
+    private bool _isVerticalMode;
+    private bool _isCompactVerticalMode;
     private IntPtr _hwnd;
     private IntPtr _ownerTrayHwnd;
 
@@ -18,6 +21,8 @@ public partial class TaskbarClockWindow : Window
     public event Action<int, int>? RightClicked;
 
     public IntPtr Handle => _hwnd;
+    public bool IsVerticalMode => _isVerticalMode;
+    public bool IsCompactVerticalMode => _isCompactVerticalMode;
 
     public TaskbarClockWindow()
     {
@@ -51,8 +56,52 @@ public partial class TaskbarClockWindow : Window
         return true;
     }
 
-    public void ApplyPositionIfChanged(double leftDip, double topDip, double heightDip)
+    public void SetLayoutMode(TaskbarEdge edge, double constrainedWidthDip, bool isCompactVertical)
     {
+        bool isVertical = edge is TaskbarEdge.Left or TaskbarEdge.Right;
+        bool compact = isVertical && isCompactVertical;
+
+        if (isVertical)
+        {
+            if (!_isVerticalMode || _isCompactVerticalMode != compact)
+            {
+                SizeToContent = SizeToContent.Manual;
+                PillBorder.MinWidth = 0;
+                PillBorder.Padding = compact ? new Thickness(1, 2, 1, 2) : new Thickness(6, 2, 6, 2);
+
+                TimeText.FontSize = compact ? 11.4 : 13.0;
+                TimeText.LineHeight = compact ? 14.5 : 16;
+                DateText.FontSize = compact ? 10.2 : 11.5;
+                DateText.LineHeight = compact ? 13.5 : 15;
+                DateText.Margin = new Thickness(0, 1, 0, 0);
+            }
+
+            if (constrainedWidthDip > 0 && Math.Abs(Width - constrainedWidthDip) >= 0.5)
+                Width = constrainedWidthDip;
+        }
+        else if (_isVerticalMode || SizeToContent != SizeToContent.Width)
+        {
+            PillBorder.MinWidth = 90;
+            PillBorder.Padding = new Thickness(11, 2, 11, 2);
+
+            TimeText.FontSize = 13.2;
+            TimeText.LineHeight = 16;
+            DateText.FontSize = 11.8;
+            DateText.LineHeight = 15;
+            DateText.Margin = new Thickness(0, 1, 0, 0);
+
+            Width = double.NaN;
+            SizeToContent = SizeToContent.Width;
+        }
+
+        _isVerticalMode = isVertical;
+        _isCompactVerticalMode = compact;
+    }
+
+    public void ApplyPositionIfChanged(double leftDip, double topDip, double widthDip, double heightDip)
+    {
+        if (widthDip > 0 && Math.Abs(Width - widthDip) >= 0.5)
+            Width = widthDip;
         if (Math.Abs(Height - heightDip) >= 0.5)
             Height = heightDip;
         if (Math.Abs(Left - leftDip) >= 0.5)
