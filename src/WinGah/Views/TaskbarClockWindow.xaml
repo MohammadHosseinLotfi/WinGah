@@ -23,12 +23,12 @@
 
     <Border x:Name="PillBorder"
             CornerRadius="6"
-            Padding="11,2,11,2"
+            Padding="8,2,8,2"
             Background="Transparent"
             BorderThickness="1"
             BorderBrush="Transparent"
             Cursor="Hand"
-            MinWidth="90">
+            MinWidth="82">
         <Grid>
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                 <TextBlock x:Name="TimeText"

@@ -55,6 +55,9 @@ public partial class CalendarFlyoutWindow : Window
     private bool _ageDiffIsAgeMode = true;
     private bool _calcInputIsShamsi = true;
 
+    private const double BaseFlyoutWidth = 724.0;
+    private const double BaseFlyoutHeight = 618.0;
+
     private readonly DispatcherTimer _toastTimer;
     private readonly DispatcherTimer _searchDebounceTimer;
     private DateTime _lastClosedUtc = DateTime.MinValue;
@@ -147,15 +150,28 @@ public partial class CalendarFlyoutWindow : Window
 
     // ==================== SHOW / HIDE ANIMATIONS ====================
 
+    public static double ComputeFlyoutFitScale(double availableWidthDip, double availableHeightDip)
+    {
+        if (availableWidthDip <= 0 || availableHeightDip <= 0)
+            return 1.0;
+
+        double scaleW = availableWidthDip / BaseFlyoutWidth;
+        double scaleH = availableHeightDip / BaseFlyoutHeight;
+        double fit = Math.Min(1.0, Math.Min(scaleW, scaleH));
+        return Math.Clamp(fit, 0.65, 1.0);
+    }
+
     public void OpenFlyout(double taskbarTopDip, double monitorRightDip, int initialTab = 0)
     {
         Rect work = SystemParameters.WorkArea;
         var placement = new TaskbarPlacement(
             ShouldBeVisible: true,
             Edge: TaskbarEdge.Bottom,
-            IsCompactVertical: false,
+            Density: TaskbarClockDensity.FullHorizontal,
             TaskbarHwnd: IntPtr.Zero,
             TrayNotifyHwnd: IntPtr.Zero,
+            LeftPx: 0,
+            TopPx: 0,
             LeftDip: 0,
             TopDip: 0,
             WidthDip: 0,
@@ -204,35 +220,47 @@ public partial class CalendarFlyoutWindow : Window
         double monRight = hasMonBounds ? placement.MonitorRightDip : work.Right;
         double monBottom = hasMonBounds ? placement.MonitorBottomDip : work.Bottom;
 
+        // Responsive scaling for high DPI (150%/175%/200%) or low resolutions (1366x768, 1280x720) so cards NEVER clip!
+        double monW = monRight - monLeft;
+        double monH = monBottom - monTop;
+        double tbW = Math.Max(0, placement.TaskbarRightDip - placement.TaskbarLeftDip);
+        double tbH = Math.Max(0, placement.TaskbarBottomDip - placement.TaskbarTopDip);
+        double availW = placement.Edge is TaskbarEdge.Left or TaskbarEdge.Right ? Math.Max(320, monW - tbW - 4) : Math.Max(320, monW - 4);
+        double availH = placement.Edge is TaskbarEdge.Top or TaskbarEdge.Bottom ? Math.Max(320, monH - tbH - 4) : Math.Max(320, monH - 4);
+
+        double fitScale = ComputeFlyoutFitScale(availW, availH);
+        ApplyResponsiveScale(fitScale);
+
+        double edgeSlack = Math.Round(4.0 * fitScale);
         double targetLeft;
         double targetTop;
         switch (placement.Edge)
         {
             case TaskbarEdge.Top:
                 targetLeft = monRight - Width + 2;
-                targetTop = (placement.TaskbarBottomDip > monTop ? placement.TaskbarBottomDip : work.Top) - 4;
+                targetTop = (placement.TaskbarBottomDip > monTop ? placement.TaskbarBottomDip : work.Top) - edgeSlack;
                 break;
 
             case TaskbarEdge.Right:
-                targetLeft = (placement.TaskbarLeftDip > monLeft + 200 ? placement.TaskbarLeftDip : work.Right) - Width + 4;
-                targetTop = monBottom - Height + 4;
+                targetLeft = (placement.TaskbarLeftDip > monLeft + 200 ? placement.TaskbarLeftDip : work.Right) - Width + edgeSlack;
+                targetTop = monBottom - Height + edgeSlack;
                 break;
 
             case TaskbarEdge.Left:
-                targetLeft = (placement.TaskbarRightDip > monLeft ? placement.TaskbarRightDip : work.Left) - 4;
-                targetTop = monBottom - Height + 4;
+                targetLeft = (placement.TaskbarRightDip > monLeft ? placement.TaskbarRightDip : work.Left) - edgeSlack;
+                targetTop = monBottom - Height + edgeSlack;
                 break;
 
             default: // Bottom
                 targetLeft = monRight - Width + 2;
-                targetTop = (placement.TaskbarTopDip > monTop + 200 ? placement.TaskbarTopDip : work.Bottom) - Height + 4;
+                targetTop = (placement.TaskbarTopDip > monTop + 200 ? placement.TaskbarTopDip : work.Bottom) - Height + edgeSlack;
                 break;
         }
 
-        double maxLeft = Math.Max(monLeft - 4, monRight - Width + 4);
-        double maxTop = Math.Max(monTop - 4, monBottom - Height + 4);
-        Left = Math.Clamp(targetLeft, monLeft - 4, maxLeft);
-        Top = Math.Clamp(targetTop, monTop - 4, maxTop);
+        double maxLeft = Math.Max(monLeft - edgeSlack, monRight - Width + edgeSlack);
+        double maxTop = Math.Max(monTop - edgeSlack, monBottom - Height + edgeSlack);
+        Left = Math.Clamp(targetLeft, monLeft - edgeSlack, maxLeft);
+        Top = Math.Clamp(targetTop, monTop - edgeSlack, maxTop);
 
         // Clear any prior axis animations cleanly before gliding in from the docked taskbar edge
         FlyoutSlideTransform.BeginAnimation(TranslateTransform.XProperty, null);
@@ -285,6 +313,23 @@ public partial class CalendarFlyoutWindow : Window
 
         SeasonalEffects.Start();
         FlyoutVisibilityChanged?.Invoke(true);
+    }
+
+    public void ApplyResponsiveScale(double fitScale)
+    {
+        double clamped = Math.Clamp(fitScale, 0.65, 1.0);
+        if (clamped < 0.995)
+        {
+            RootHost.LayoutTransform = new ScaleTransform(clamped, clamped);
+            Width = Math.Ceiling(BaseFlyoutWidth * clamped);
+            Height = Math.Ceiling(BaseFlyoutHeight * clamped);
+        }
+        else
+        {
+            RootHost.LayoutTransform = Transform.Identity;
+            Width = BaseFlyoutWidth;
+            Height = BaseFlyoutHeight;
+        }
     }
 
     public void ApplyFlyoutDockLayout(TaskbarEdge edge)

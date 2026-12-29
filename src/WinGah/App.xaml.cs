@@ -54,6 +54,7 @@ public partial class App : Application
     private bool _lastAppsLightTheme;
     private int _lastSeasonMonth = -1;
     private TaskbarPlacement _lastPlacement;
+    private double _lastFullHorizontalWidthDip = 88;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -135,6 +136,11 @@ public partial class App : Application
         _taskbarWindow.Clicked += () => ToggleFlyout(0);
         _taskbarWindow.RightClicked += OpenTrayMenuAt;
         _taskbarWindow.SizeChanged += (_, _) => SyncTaskbarWidgetPlacement();
+        _taskbarWindow.DpiChanged += (_, _) =>
+        {
+            _taskbarPos.InvalidateObstacleCache();
+            Dispatcher.BeginInvoke(SyncTaskbarWidgetPlacement);
+        };
 
         _tray.LeftClicked += () => ToggleFlyout(0);
         _tray.RightClicked += OpenTrayMenuAt;
@@ -333,10 +339,10 @@ public partial class App : Application
         string tooltip = $"وین‌گاه — {longDate}\nتهران: {tipTime}";
         _tray.Update(s.Day, _themes.ActivePalette.Accent, tooltip);
 
-        // Update text before first Show() (vertical compact transitions also re-sync inside SyncTaskbarWidgetPlacement)
+        // Update text before first Show() (density transitions also re-sync inside SyncTaskbarWidgetPlacement)
         if (_settings.Current.ShowTaskbarWidget)
         {
-            UpdateTaskbarClockText(iranNow, iranToday, s, tooltip, _lastPlacement.IsCompactVertical);
+            UpdateTaskbarClockText(iranNow, iranToday, s, tooltip, _lastPlacement.IsCompactText);
         }
         SyncTaskbarWidgetPlacement();
 
@@ -376,13 +382,13 @@ public partial class App : Application
         }
     }
 
-    private void UpdateTaskbarClockText(DateTime iranNow, DateOnly iranToday, ShamsiDate s, string tooltip, bool compactVertical)
+    private void UpdateTaskbarClockText(DateTime iranNow, DateOnly iranToday, ShamsiDate s, string tooltip, bool compactText)
     {
         string timeText;
         string dateText;
-        if (compactVertical)
+        if (compactText)
         {
-            // Match Windows vertical taskbar clock density (HH:mm + MM/dd) so 48px bars never clip
+            // Match Windows compact clock density (HH:mm + MM/dd) for narrow vertical bars & high-DPI tight gaps
             timeText = PersianCalendarEngine.ToPersianDigits($"{iranNow.Hour:00}:{iranNow.Minute:00}");
             dateText = PersianCalendarEngine.ToPersianDigits($"{s.Month:00}/{s.Day:00}");
         }
@@ -406,31 +412,39 @@ public partial class App : Application
             return;
         }
 
-        double widgetW = _taskbarWindow.IsVerticalMode
-            ? 94
-            : (_taskbarWindow.ActualWidth > 40 ? _taskbarWindow.ActualWidth : 94);
+        // Remember real FullHorizontal width for oscillation-free hysteresis across DPI scales
+        if (_taskbarWindow.CurrentDensity == TaskbarClockDensity.FullHorizontal && _taskbarWindow.ActualWidth >= 70)
+        {
+            _lastFullHorizontalWidthDip = _taskbarWindow.ActualWidth;
+        }
 
         TaskbarPlacement placement = _taskbarPos.ComputePlacement(
-            widgetW,
+            _lastFullHorizontalWidthDip,
             _settings.Current.TaskbarHorizontalOffset,
             _taskbarWindow.Handle,
             _flyoutWindow.Handle);
-        bool compactChanged = placement.IsCompactVertical != _lastPlacement.IsCompactVertical;
+        bool compactTextChanged = placement.IsCompactText != _lastPlacement.IsCompactText;
         _lastPlacement = placement;
 
         if (placement.ShouldBeVisible)
         {
-            _taskbarWindow.SetLayoutMode(placement.Edge, placement.WidthDip, placement.IsCompactVertical);
-            if (compactChanged)
+            _taskbarWindow.SetLayoutMode(placement.Density, placement.WidthDip);
+            if (compactTextChanged)
             {
                 DateTime iranNow = _clock.GetIranNow();
                 DateOnly iranToday = DateOnly.FromDateTime(iranNow);
                 ShamsiDate s = _calendar.ToShamsi(iranToday);
                 string tooltip = $"وین‌گاه — {_calendar.FormatShamsiLong(iranToday, s)}\nتهران: {PersianCalendarEngine.ToPersianDigits($"{iranNow.Hour:00}:{iranNow.Minute:00}")}";
-                UpdateTaskbarClockText(iranNow, iranToday, s, tooltip, placement.IsCompactVertical);
+                UpdateTaskbarClockText(iranNow, iranToday, s, tooltip, placement.IsCompactText);
             }
 
-            _taskbarWindow.ApplyPositionIfChanged(placement.LeftDip, placement.TopDip, placement.WidthDip, placement.HeightDip);
+            _taskbarWindow.ApplyPositionIfChanged(
+                placement.LeftPx,
+                placement.TopPx,
+                placement.LeftDip,
+                placement.TopDip,
+                placement.WidthDip,
+                placement.HeightDip);
             if (!_taskbarWindow.IsVisible)
                 _taskbarWindow.Show();
             _taskbarWindow.EnsureAboveTaskbar(placement.TaskbarHwnd);

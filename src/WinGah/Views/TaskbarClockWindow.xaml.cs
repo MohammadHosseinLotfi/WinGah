@@ -12,8 +12,7 @@ public partial class TaskbarClockWindow : Window
     private bool _isLightTaskbar;
     private bool _isHovered;
     private bool _isFlyoutOpen;
-    private bool _isVerticalMode;
-    private bool _isCompactVerticalMode;
+    private TaskbarClockDensity _currentDensity = TaskbarClockDensity.FullHorizontal;
     private IntPtr _hwnd;
     private IntPtr _ownerTrayHwnd;
 
@@ -21,8 +20,8 @@ public partial class TaskbarClockWindow : Window
     public event Action<int, int>? RightClicked;
 
     public IntPtr Handle => _hwnd;
-    public bool IsVerticalMode => _isVerticalMode;
-    public bool IsCompactVerticalMode => _isCompactVerticalMode;
+    public TaskbarClockDensity CurrentDensity => _currentDensity;
+    public bool IsVerticalMode => _currentDensity is TaskbarClockDensity.FullVertical or TaskbarClockDensity.CompactVertical;
 
     public TaskbarClockWindow()
     {
@@ -56,54 +55,101 @@ public partial class TaskbarClockWindow : Window
         return true;
     }
 
-    public void SetLayoutMode(TaskbarEdge edge, double constrainedWidthDip, bool isCompactVertical)
+    public void SetLayoutMode(TaskbarClockDensity density, double constrainedWidthDip)
     {
-        bool isVertical = edge is TaskbarEdge.Left or TaskbarEdge.Right;
-        bool compact = isVertical && isCompactVertical;
-
-        if (isVertical)
+        switch (density)
         {
-            if (!_isVerticalMode || _isCompactVerticalMode != compact)
-            {
-                SizeToContent = SizeToContent.Manual;
-                PillBorder.MinWidth = 0;
-                PillBorder.Padding = compact ? new Thickness(1, 2, 1, 2) : new Thickness(6, 2, 6, 2);
+            case TaskbarClockDensity.CompactVertical:
+                if (_currentDensity != density || SizeToContent != SizeToContent.Manual)
+                {
+                    SizeToContent = SizeToContent.Manual;
+                    PillBorder.MinWidth = 0;
+                    PillBorder.Padding = new Thickness(1, 2, 1, 2);
+                    TimeText.FontSize = 11.4;
+                    TimeText.LineHeight = 14.5;
+                    DateText.FontSize = 10.2;
+                    DateText.LineHeight = 13.5;
+                    DateText.Margin = new Thickness(0, 1, 0, 0);
+                }
+                if (constrainedWidthDip > 0 && Math.Abs(Width - constrainedWidthDip) >= 0.5)
+                    Width = constrainedWidthDip;
+                break;
 
-                TimeText.FontSize = compact ? 11.4 : 13.0;
-                TimeText.LineHeight = compact ? 14.5 : 16;
-                DateText.FontSize = compact ? 10.2 : 11.5;
-                DateText.LineHeight = compact ? 13.5 : 15;
-                DateText.Margin = new Thickness(0, 1, 0, 0);
-            }
+            case TaskbarClockDensity.FullVertical:
+                if (_currentDensity != density || SizeToContent != SizeToContent.Manual)
+                {
+                    SizeToContent = SizeToContent.Manual;
+                    PillBorder.MinWidth = 0;
+                    PillBorder.Padding = new Thickness(6, 2, 6, 2);
+                    TimeText.FontSize = 13.0;
+                    TimeText.LineHeight = 16;
+                    DateText.FontSize = 11.5;
+                    DateText.LineHeight = 15;
+                    DateText.Margin = new Thickness(0, 1, 0, 0);
+                }
+                if (constrainedWidthDip > 0 && Math.Abs(Width - constrainedWidthDip) >= 0.5)
+                    Width = constrainedWidthDip;
+                break;
 
-            if (constrainedWidthDip > 0 && Math.Abs(Width - constrainedWidthDip) >= 0.5)
-                Width = constrainedWidthDip;
+            case TaskbarClockDensity.CompactHorizontal:
+                if (_currentDensity != density || SizeToContent != SizeToContent.Width)
+                {
+                    PillBorder.MinWidth = 0;
+                    PillBorder.Padding = new Thickness(4, 1.5, 4, 1.5);
+                    TimeText.FontSize = 11.8;
+                    TimeText.LineHeight = 15;
+                    DateText.FontSize = 10.4;
+                    DateText.LineHeight = 13.5;
+                    DateText.Margin = new Thickness(0, 1, 0, 0);
+                    Width = double.NaN;
+                    SizeToContent = SizeToContent.Width;
+                }
+                break;
+
+            default: // FullHorizontal
+                if (_currentDensity != density || SizeToContent != SizeToContent.Width)
+                {
+                    PillBorder.MinWidth = 82;
+                    PillBorder.Padding = new Thickness(8, 2, 8, 2);
+                    TimeText.FontSize = 13.2;
+                    TimeText.LineHeight = 16;
+                    DateText.FontSize = 11.8;
+                    DateText.LineHeight = 15;
+                    DateText.Margin = new Thickness(0, 1, 0, 0);
+                    Width = double.NaN;
+                    SizeToContent = SizeToContent.Width;
+                }
+                break;
         }
-        else if (_isVerticalMode || SizeToContent != SizeToContent.Width)
-        {
-            PillBorder.MinWidth = 90;
-            PillBorder.Padding = new Thickness(11, 2, 11, 2);
 
-            TimeText.FontSize = 13.2;
-            TimeText.LineHeight = 16;
-            DateText.FontSize = 11.8;
-            DateText.LineHeight = 15;
-            DateText.Margin = new Thickness(0, 1, 0, 0);
-
-            Width = double.NaN;
-            SizeToContent = SizeToContent.Width;
-        }
-
-        _isVerticalMode = isVertical;
-        _isCompactVerticalMode = compact;
+        _currentDensity = density;
     }
 
-    public void ApplyPositionIfChanged(double leftDip, double topDip, double widthDip, double heightDip)
+    public void ApplyPositionIfChanged(int leftPx, int topPx, double leftDip, double topDip, double widthDip, double heightDip)
     {
         if (widthDip > 0 && Math.Abs(Width - widthDip) >= 0.5)
             Width = widthDip;
         if (Math.Abs(Height - heightDip) >= 0.5)
             Height = heightDip;
+
+        // When HWND is active, snap exact Win32 physical pixels so live 100%/125%/150%/175%/200% DPI switches never drift!
+        if (_hwnd != IntPtr.Zero && IsVisible && (leftPx != 0 || topPx != 0))
+        {
+            if (!NativeMethods.GetWindowRect(_hwnd, out var curRect) ||
+                Math.Abs(curRect.Left - leftPx) >= 1 ||
+                Math.Abs(curRect.Top - topPx) >= 1)
+            {
+                NativeMethods.SetWindowPos(
+                    _hwnd,
+                    IntPtr.Zero,
+                    leftPx,
+                    topPx,
+                    0, 0,
+                    NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSENDCHANGING);
+            }
+            return;
+        }
+
         if (Math.Abs(Left - leftDip) >= 0.5)
             Left = leftDip;
         if (Math.Abs(Top - topDip) >= 0.5)

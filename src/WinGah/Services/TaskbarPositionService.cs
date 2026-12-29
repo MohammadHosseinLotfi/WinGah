@@ -13,6 +13,15 @@ public enum TaskbarEdge
     Right = 3
 }
 
+public enum TaskbarClockDensity
+{
+    FullHorizontal = 0,
+    CompactHorizontal = 1,
+    FullVertical = 2,
+    CompactVertical = 3,
+    HiddenNoSpace = 4
+}
+
 public readonly record struct PixelRect(int Left, int Top, int Right, int Bottom)
 {
     public int Width => Right - Left;
@@ -27,12 +36,19 @@ public readonly record struct TaskbarShellButton(
     int RightPx,
     int BottomPx);
 
+public readonly record struct TaskbarSpaceMetrics(
+    int AnchorEndPx,
+    int ContentEndPx,
+    bool HasContentBound);
+
 public readonly record struct TaskbarPlacement(
     bool ShouldBeVisible,
     TaskbarEdge Edge,
-    bool IsCompactVertical,
+    TaskbarClockDensity Density,
     IntPtr TaskbarHwnd,
     IntPtr TrayNotifyHwnd,
+    int LeftPx,
+    int TopPx,
     double LeftDip,
     double TopDip,
     double WidthDip,
@@ -45,18 +61,25 @@ public readonly record struct TaskbarPlacement(
     double MonitorTopDip,
     double MonitorRightDip,
     double MonitorBottomDip,
-    double DpiScale);
+    double DpiScale)
+{
+    public bool IsCompactText => Density is TaskbarClockDensity.CompactHorizontal or TaskbarClockDensity.CompactVertical;
+}
 
 public sealed class TaskbarPositionService
 {
-    private const int ObstacleRefreshIntervalMs = 2500;
+    private const int ObstacleRefreshIntervalMs = 2000;
     private const double CompactVerticalThresholdDip = 82.0;
+    private const double CompactHorizontalMinGapDip = 48.0;
+    private const double CompactHorizontalEstimatedWidthDip = 48.0;
+    private const double VerticalMinGapDip = 40.0;
 
-    private sealed record CachedObstacleAnchor(TaskbarEdge Edge, IntPtr TrayHwnd, int AnchorPx);
+    private sealed record CachedSpaceState(TaskbarEdge Edge, IntPtr TrayHwnd, TaskbarSpaceMetrics Metrics);
 
     private int _probeRunning;
     private long _lastProbeTickMs;
-    private CachedObstacleAnchor? _cachedAnchor;
+    private CachedSpaceState? _cachedSpace;
+    private TaskbarClockDensity _lastResolvedDensity = TaskbarClockDensity.FullHorizontal;
     private TaskbarEdge _lastProbedEdge = TaskbarEdge.Bottom;
     private IntPtr _lastProbedTrayHwnd;
     private int _lastProbedTrayLeft;
@@ -64,30 +87,35 @@ public sealed class TaskbarPositionService
     private int _lastProbedTrayWidth;
     private int _lastProbedTrayHeight;
     private int _lastProbedNotifyPrimaryEdge;
+    private double _lastProbedScale;
 
     /// <summary>
-    /// Raised on a background thread when the taskbar obstacle / SystemTray boundary changes
-    /// (e.g. Windows 11 Weather/Widgets button appears, resizes, moves, or XAML Show Hidden Icons shifts).
+    /// Raised on a background thread when the taskbar obstacle, SystemTray boundary,
+    /// or free space next to app icons changes (e.g. DPI scale switch, Widgets toggle, or app icons added/removed).
     /// </summary>
     public event Action? ObstaclesChanged;
 
-    public TaskbarPlacement ComputePlacement(double widgetWidthDip, int horizontalOffsetPx, IntPtr ownWindowHandle, IntPtr flyoutWindowHandle)
+    public TaskbarPlacement ComputePlacement(
+        double fullHorizontalWidthDip,
+        int horizontalOffsetPx,
+        IntPtr ownWindowHandle,
+        IntPtr flyoutWindowHandle)
     {
         IntPtr trayHwnd = NativeMethods.FindWindowW("Shell_TrayWnd", null);
         if (trayHwnd == IntPtr.Zero || !NativeMethods.IsWindowVisible(trayHwnd))
         {
-            return ComputeFallbackPlacement(widgetWidthDip, horizontalOffsetPx);
+            return ComputeFallbackPlacement(fullHorizontalWidthDip, horizontalOffsetPx);
         }
 
         if (!NativeMethods.GetWindowRect(trayHwnd, out var trayRect) || trayRect.Width <= 0 || trayRect.Height <= 0)
         {
-            return ComputeFallbackPlacement(widgetWidthDip, horizontalOffsetPx);
+            return ComputeFallbackPlacement(fullHorizontalWidthDip, horizontalOffsetPx);
         }
 
         uint dpi = NativeMethods.GetDpiForWindow(trayHwnd);
         double scale = dpi > 0 ? dpi / 96.0 : 1.0;
 
-        // Primary monitor geometry
+        // Primary monitor geometry (physical pixels)
         IntPtr hMon = NativeMethods.MonitorFromWindow(trayHwnd, NativeMethods.MONITOR_DEFAULTTOPRIMARY);
         var monInfo = new NativeMethods.MONITORINFO { cbSize = Marshal.SizeOf<NativeMethods.MONITORINFO>() };
         bool hasMon = NativeMethods.GetMonitorInfoW(hMon, ref monInfo);
@@ -111,7 +139,7 @@ public sealed class TaskbarPositionService
         if (hasMon && IsTaskbarAutoHidden(edge, trayPx, monPx))
         {
             return CreateHiddenPlacement(
-                edge, trayHwnd,
+                edge, TaskbarClockDensity.HiddenNoSpace, trayHwnd,
                 taskbarLeftDip, taskbarTopDip, taskbarRightDip, taskbarBottomDip,
                 monitorLeftDip, monitorTopDip, monitorRightDip, monitorBottomDip,
                 scale);
@@ -121,7 +149,7 @@ public sealed class TaskbarPositionService
         if (IsRealFullscreenActive(monRect, hasMon, trayHwnd, ownWindowHandle, flyoutWindowHandle))
         {
             return CreateHiddenPlacement(
-                edge, trayHwnd,
+                edge, TaskbarClockDensity.HiddenNoSpace, trayHwnd,
                 taskbarLeftDip, taskbarTopDip, taskbarRightDip, taskbarBottomDip,
                 monitorLeftDip, monitorTopDip, monitorRightDip, monitorBottomDip,
                 scale);
@@ -136,14 +164,14 @@ public sealed class TaskbarPositionService
         {
             return ComputeVerticalPlacement(
                 edge, trayHwnd, notifyHwnd, hasNotify, notifyRect,
-                trayRect, horizontalOffsetPx, scale,
+                trayRect, horizontalOffsetPx, ownWindowHandle, scale,
                 taskbarLeftDip, taskbarTopDip, taskbarRightDip, taskbarBottomDip,
                 monitorLeftDip, monitorTopDip, monitorRightDip, monitorBottomDip);
         }
 
         return ComputeHorizontalPlacement(
             edge, trayHwnd, notifyHwnd, hasNotify, notifyRect,
-            trayRect, widgetWidthDip, horizontalOffsetPx, scale,
+            trayRect, fullHorizontalWidthDip, horizontalOffsetPx, ownWindowHandle, scale,
             taskbarLeftDip, taskbarTopDip, taskbarRightDip, taskbarBottomDip,
             monitorLeftDip, monitorTopDip, monitorRightDip, monitorBottomDip);
     }
@@ -193,13 +221,9 @@ public sealed class TaskbarPositionService
     }
 
     /// <summary>
-    /// Pure, deterministic horizontal taskbar right-anchor resolver (Bottom & Top taskbars):
-    /// 1) Tightens <paramref name="notifyLeftPx"/> to include any XAML SystemTray.* buttons
-    ///    (fixing Top/Win11 taskbars where Show Hidden Icons chevron extends left of legacy TrayNotifyWnd).
-    /// 2) Steps left past contiguous right-side Windows shell widgets (e.g. left-aligned Weather/Widgets, Copilot)
-    ///    while ignoring far-left Widgets (centered taskbar) and all user pinned/open app buttons.
+    /// Resolves horizontal taskbar anchor (SystemTray + right-side shell widgets) AND rightmost user app/nav button edge.
     /// </summary>
-    public static int ComputeAdjustedAnchorRightPx(
+    public static TaskbarSpaceMetrics ComputeHorizontalSpaceMetrics(
         int notifyLeftPx,
         int taskbarLeftPx,
         int taskbarWidthPx,
@@ -207,7 +231,7 @@ public sealed class TaskbarPositionService
         IReadOnlyList<TaskbarShellButton> buttons)
     {
         if (buttons.Count == 0 || taskbarWidthPx <= 0)
-            return notifyLeftPx;
+            return new TaskbarSpaceMetrics(notifyLeftPx, taskbarLeftPx, false);
 
         int rightTrayZoneStartPx = taskbarLeftPx + (int)(taskbarWidthPx * 0.35);
         int farLeftExclusionPx = taskbarLeftPx + (int)Math.Round(48 * scale);
@@ -241,30 +265,57 @@ public sealed class TaskbarPositionService
             widgets.Add(b);
         }
 
-        if (widgets.Count == 0)
-            return anchor;
-
-        widgets.Sort((a, b) => b.RightPx.CompareTo(a.RightPx));
-
-        for (int i = 0; i < widgets.Count; i++)
+        if (widgets.Count > 0)
         {
-            TaskbarShellButton w = widgets[i];
-            int gap = anchor - w.RightPx;
-            if (gap <= maxContiguousGapPx && w.LeftPx < anchor)
+            widgets.Sort((a, b) => b.RightPx.CompareTo(a.RightPx));
+            for (int i = 0; i < widgets.Count; i++)
             {
-                anchor = w.LeftPx;
+                TaskbarShellButton w = widgets[i];
+                int gap = anchor - w.RightPx;
+                if (gap <= maxContiguousGapPx && w.LeftPx < anchor)
+                {
+                    anchor = w.LeftPx;
+                }
             }
         }
 
-        return anchor;
+        // Step 3: Measure rightmost user app/navigation/overflow button to detect crowded high-DPI / small screens!
+        int contentEndPx = taskbarLeftPx;
+        bool hasContent = false;
+        int contentTolerancePx = (int)Math.Round(12 * scale);
+
+        for (int i = 0; i < buttons.Count; i++)
+        {
+            TaskbarShellButton b = buttons[i];
+            if (b.RightPx <= b.LeftPx) continue;
+            if (!IsUserAppOrNavButton(b.AutomationId, b.ClassName)) continue;
+            if (b.RightPx > anchor + contentTolerancePx) continue;
+
+            if (!hasContent || b.RightPx > contentEndPx)
+            {
+                contentEndPx = b.RightPx;
+                hasContent = true;
+            }
+        }
+
+        return new TaskbarSpaceMetrics(anchor, contentEndPx, hasContent);
     }
 
     /// <summary>
-    /// Pure, deterministic vertical taskbar bottom-anchor resolver (Left & Right vertical taskbars):
-    /// 1) Tightens <paramref name="notifyTopPx"/> to include any XAML SystemTray.* buttons (like Show Hidden Icons &lt;/&gt;).
-    /// 2) Steps up past any contiguous bottom-side shell widget while ignoring top-pinned Weather/Widgets and all app icons.
+    /// Backward-compatible wrapper returning only the horizontal right-side anchor edge.
     /// </summary>
-    public static int ComputeAdjustedAnchorBottomPx(
+    public static int ComputeAdjustedAnchorRightPx(
+        int notifyLeftPx,
+        int taskbarLeftPx,
+        int taskbarWidthPx,
+        double scale,
+        IReadOnlyList<TaskbarShellButton> buttons)
+        => ComputeHorizontalSpaceMetrics(notifyLeftPx, taskbarLeftPx, taskbarWidthPx, scale, buttons).AnchorEndPx;
+
+    /// <summary>
+    /// Resolves vertical taskbar anchor (SystemTray + bottom-side widgets) AND bottommost user app/nav button edge.
+    /// </summary>
+    public static TaskbarSpaceMetrics ComputeVerticalSpaceMetrics(
         int notifyTopPx,
         int taskbarTopPx,
         int taskbarHeightPx,
@@ -272,7 +323,7 @@ public sealed class TaskbarPositionService
         IReadOnlyList<TaskbarShellButton> buttons)
     {
         if (buttons.Count == 0 || taskbarHeightPx <= 0)
-            return notifyTopPx;
+            return new TaskbarSpaceMetrics(notifyTopPx, taskbarTopPx, false);
 
         int lowerTrayZoneStartPx = taskbarTopPx + (int)(taskbarHeightPx * 0.30);
         int farTopExclusionPx = taskbarTopPx + (int)Math.Round(64 * scale);
@@ -306,22 +357,112 @@ public sealed class TaskbarPositionService
             widgets.Add(b);
         }
 
-        if (widgets.Count == 0)
-            return anchor;
-
-        widgets.Sort((a, b) => b.BottomPx.CompareTo(a.BottomPx));
-
-        for (int i = 0; i < widgets.Count; i++)
+        if (widgets.Count > 0)
         {
-            TaskbarShellButton w = widgets[i];
-            int gap = anchor - w.BottomPx;
-            if (gap <= maxContiguousGapPx && w.TopPx < anchor)
+            widgets.Sort((a, b) => b.BottomPx.CompareTo(a.BottomPx));
+            for (int i = 0; i < widgets.Count; i++)
             {
-                anchor = w.TopPx;
+                TaskbarShellButton w = widgets[i];
+                int gap = anchor - w.BottomPx;
+                if (gap <= maxContiguousGapPx && w.TopPx < anchor)
+                {
+                    anchor = w.TopPx;
+                }
             }
         }
 
-        return anchor;
+        // Step 3: Measure bottommost user app/navigation button so vertical taskbars never overlap apps
+        int contentEndPx = taskbarTopPx;
+        bool hasContent = false;
+        int contentTolerancePx = (int)Math.Round(12 * scale);
+
+        for (int i = 0; i < buttons.Count; i++)
+        {
+            TaskbarShellButton b = buttons[i];
+            if (b.BottomPx <= b.TopPx) continue;
+            if (!IsUserAppOrNavButton(b.AutomationId, b.ClassName)) continue;
+            if (b.BottomPx > anchor + contentTolerancePx) continue;
+
+            if (!hasContent || b.BottomPx > contentEndPx)
+            {
+                contentEndPx = b.BottomPx;
+                hasContent = true;
+            }
+        }
+
+        return new TaskbarSpaceMetrics(anchor, contentEndPx, hasContent);
+    }
+
+    /// <summary>
+    /// Backward-compatible wrapper returning only the vertical bottom-side anchor edge.
+    /// </summary>
+    public static int ComputeAdjustedAnchorBottomPx(
+        int notifyTopPx,
+        int taskbarTopPx,
+        int taskbarHeightPx,
+        double scale,
+        IReadOnlyList<TaskbarShellButton> buttons)
+        => ComputeVerticalSpaceMetrics(notifyTopPx, taskbarTopPx, taskbarHeightPx, scale, buttons).AnchorEndPx;
+
+    /// <summary>
+    /// Pure, hysteresis-stabilized horizontal density chooser:
+    /// Full -> CompactHorizontal (for 150% DPI / tight gaps like Settings next to SystemTray) -> HiddenNoSpace (zero free room).
+    /// </summary>
+    public static TaskbarClockDensity ResolveHorizontalDensity(
+        double availableGapDip,
+        bool hasContentBound,
+        double fullWidthDip,
+        int horizontalOffsetDip,
+        TaskbarClockDensity previousDensity)
+    {
+        if (!hasContentBound)
+            return TaskbarClockDensity.FullHorizontal;
+
+        double fullNeededDip = Math.Max(78.0, fullWidthDip) + Math.Max(0, horizontalOffsetDip) + 6.0;
+
+        if (previousDensity == TaskbarClockDensity.HiddenNoSpace)
+        {
+            if (availableGapDip < CompactHorizontalMinGapDip + 6.0)
+                return TaskbarClockDensity.HiddenNoSpace;
+        }
+        else if (availableGapDip < CompactHorizontalMinGapDip)
+        {
+            return TaskbarClockDensity.HiddenNoSpace;
+        }
+
+        if (previousDensity == TaskbarClockDensity.CompactHorizontal)
+        {
+            return availableGapDip >= fullNeededDip + 8.0
+                ? TaskbarClockDensity.FullHorizontal
+                : TaskbarClockDensity.CompactHorizontal;
+        }
+
+        return availableGapDip >= fullNeededDip
+            ? TaskbarClockDensity.FullHorizontal
+            : TaskbarClockDensity.CompactHorizontal;
+    }
+
+    /// <summary>
+    /// Pure, hysteresis-stabilized vertical density chooser.
+    /// </summary>
+    public static TaskbarClockDensity ResolveVerticalDensity(
+        double availableGapDip,
+        bool hasContentBound,
+        double taskbarWidthDip,
+        TaskbarClockDensity previousDensity)
+    {
+        if (hasContentBound)
+        {
+            double minNeeded = previousDensity == TaskbarClockDensity.HiddenNoSpace
+                ? VerticalMinGapDip + 6.0
+                : VerticalMinGapDip;
+            if (availableGapDip < minNeeded)
+                return TaskbarClockDensity.HiddenNoSpace;
+        }
+
+        return taskbarWidthDip < CompactVerticalThresholdDip
+            ? TaskbarClockDensity.CompactVertical
+            : TaskbarClockDensity.FullVertical;
     }
 
     public static bool IsSystemTrayButton(string automationId, string className)
@@ -344,13 +485,14 @@ public sealed class TaskbarPositionService
                automationId.Contains("NewsAndInterests", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsUserAppOrNavButton(string automationId, string className)
+    public static bool IsUserAppOrNavButton(string automationId, string className)
     {
-        if (className.Contains("TaskListButton", StringComparison.OrdinalIgnoreCase))
+        // Catches pinned/running apps AND Windows 11's Taskbar Overflow ("...") button!
+        if (className.Contains("TaskList", StringComparison.OrdinalIgnoreCase))
             return true;
         if (automationId.StartsWith("Appid:", StringComparison.OrdinalIgnoreCase))
             return true;
-        if (automationId is "StartButton" or "SearchButton" or "TaskViewButton")
+        if (automationId is "StartButton" or "SearchButton" or "TaskViewButton" or "OverflowButton")
             return true;
         return false;
     }
@@ -362,8 +504,9 @@ public sealed class TaskbarPositionService
         bool hasNotify,
         NativeMethods.RECT notifyRect,
         NativeMethods.RECT trayRect,
-        double widgetWidthDip,
+        double fullHorizontalWidthDip,
         int horizontalOffsetPx,
+        IntPtr ownWindowHandle,
         double scale,
         double taskbarLeftDip,
         double taskbarTopDip,
@@ -381,36 +524,98 @@ public sealed class TaskbarPositionService
         ScheduleObstacleProbeIfNeeded(edge, trayHwnd, trayRect, notifyLeftPx, scale);
 
         int anchorRightPx = notifyLeftPx;
-        CachedObstacleAnchor? cached = Volatile.Read(ref _cachedAnchor);
-        if (cached is not null &&
-            cached.Edge == edge &&
-            cached.TrayHwnd == trayHwnd &&
-            cached.AnchorPx < anchorRightPx &&
-            cached.AnchorPx > trayRect.Left + (int)(trayRect.Width * 0.25))
+        int contentEndPx = trayRect.Left;
+        bool hasContentBound = false;
+
+        CachedSpaceState? cached = Volatile.Read(ref _cachedSpace);
+        if (cached is not null && cached.Edge == edge && cached.TrayHwnd == trayHwnd)
         {
-            anchorRightPx = cached.AnchorPx;
+            if (cached.Metrics.AnchorEndPx < anchorRightPx &&
+                cached.Metrics.AnchorEndPx > trayRect.Left + (int)(trayRect.Width * 0.25))
+            {
+                anchorRightPx = cached.Metrics.AnchorEndPx;
+            }
+            if (cached.Metrics.HasContentBound)
+            {
+                contentEndPx = cached.Metrics.ContentEndPx;
+                hasContentBound = true;
+            }
         }
 
-        int offsetScaled = (int)Math.Round(horizontalOffsetPx * scale);
-        int widgetWidthPx = (int)Math.Round(widgetWidthDip * scale);
+        double availableGapDip = (anchorRightPx - contentEndPx) / scale;
+        TaskbarClockDensity prevDensity = _lastResolvedDensity;
+        TaskbarClockDensity density = ResolveHorizontalDensity(
+            availableGapDip,
+            hasContentBound,
+            fullHorizontalWidthDip,
+            horizontalOffsetPx,
+            prevDensity);
+        _lastResolvedDensity = density;
+
+        if (density == TaskbarClockDensity.HiddenNoSpace)
+        {
+            return CreateHiddenPlacement(
+                edge, density, trayHwnd,
+                taskbarLeftDip, taskbarTopDip, taskbarRightDip, taskbarBottomDip,
+                monitorLeftDip, monitorTopDip, monitorRightDip, monitorBottomDip,
+                scale);
+        }
+
+        int effectiveOffsetDip = density == TaskbarClockDensity.CompactHorizontal
+            ? Math.Min(horizontalOffsetPx, 2)
+            : horizontalOffsetPx;
+        int offsetScaled = (int)Math.Round(effectiveOffsetDip * scale);
+
+        // Use real Win32 physical window width when visible in the same density mode for 0px rounding error across all DPI scales!
+        int widgetWidthPx = 0;
+        int measuredHeightPx = 0;
+        if (ownWindowHandle != IntPtr.Zero &&
+            NativeMethods.IsWindowVisible(ownWindowHandle) &&
+            density == prevDensity &&
+            NativeMethods.GetWindowRect(ownWindowHandle, out var ownRect) &&
+            ownRect.Width > (int)(32 * scale))
+        {
+            widgetWidthPx = ownRect.Width;
+            measuredHeightPx = ownRect.Height;
+        }
+        else
+        {
+            double estWidthDip = density == TaskbarClockDensity.CompactHorizontal
+                ? CompactHorizontalEstimatedWidthDip
+                : Math.Max(78.0, fullHorizontalWidthDip);
+            widgetWidthPx = (int)Math.Round(estWidthDip * scale);
+        }
+
         int leftPx = anchorRightPx - offsetScaled - widgetWidthPx;
 
-        int minLeftPx = trayRect.Left + (int)Math.Round(8 * scale);
+        // Clamp cleanly to stay right of app buttons (if in Compact mode) and inside taskbar bounds
+        int minLeftPx = trayRect.Left + (int)Math.Round(6 * scale);
+        if (hasContentBound)
+        {
+            int afterAppsPx = contentEndPx + (int)Math.Round(2 * scale);
+            if (afterAppsPx > minLeftPx && afterAppsPx + widgetWidthPx <= anchorRightPx)
+                minLeftPx = afterAppsPx;
+        }
         if (leftPx < minLeftPx) leftPx = minLeftPx;
         if (leftPx + widgetWidthPx > trayRect.Right) leftPx = trayRect.Right - widgetWidthPx;
 
         double taskbarHeightDip = trayRect.Height / scale;
         double widgetHeightDip = Math.Max(32, Math.Min(46, taskbarHeightDip - 6));
-        double topDip = taskbarTopDip + (taskbarHeightDip - widgetHeightDip) / 2.0;
+        int widgetHeightPx = measuredHeightPx > (int)(26 * scale)
+            ? measuredHeightPx
+            : (int)Math.Round(widgetHeightDip * scale);
+        int topPx = trayRect.Top + (trayRect.Height - widgetHeightPx) / 2;
 
         return new TaskbarPlacement(
             ShouldBeVisible: true,
             Edge: edge,
-            IsCompactVertical: false,
+            Density: density,
             TaskbarHwnd: trayHwnd,
             TrayNotifyHwnd: notifyHwnd,
+            LeftPx: leftPx,
+            TopPx: topPx,
             LeftDip: leftPx / scale,
-            TopDip: topDip,
+            TopDip: topPx / scale,
             WidthDip: 0,
             HeightDip: widgetHeightDip,
             TaskbarLeftDip: taskbarLeftDip,
@@ -432,6 +637,7 @@ public sealed class TaskbarPositionService
         NativeMethods.RECT notifyRect,
         NativeMethods.RECT trayRect,
         int horizontalOffsetPx,
+        IntPtr ownWindowHandle,
         double scale,
         double taskbarLeftDip,
         double taskbarTopDip,
@@ -449,25 +655,60 @@ public sealed class TaskbarPositionService
         ScheduleObstacleProbeIfNeeded(edge, trayHwnd, trayRect, notifyTopPx, scale);
 
         int anchorBottomPx = notifyTopPx;
-        CachedObstacleAnchor? cached = Volatile.Read(ref _cachedAnchor);
-        if (cached is not null &&
-            cached.Edge == edge &&
-            cached.TrayHwnd == trayHwnd &&
-            cached.AnchorPx < anchorBottomPx &&
-            cached.AnchorPx > trayRect.Top + (int)(trayRect.Height * 0.20))
+        int contentEndPx = trayRect.Top;
+        bool hasContentBound = false;
+
+        CachedSpaceState? cached = Volatile.Read(ref _cachedSpace);
+        if (cached is not null && cached.Edge == edge && cached.TrayHwnd == trayHwnd)
         {
-            anchorBottomPx = cached.AnchorPx;
+            if (cached.Metrics.AnchorEndPx < anchorBottomPx &&
+                cached.Metrics.AnchorEndPx > trayRect.Top + (int)(trayRect.Height * 0.20))
+            {
+                anchorBottomPx = cached.Metrics.AnchorEndPx;
+            }
+            if (cached.Metrics.HasContentBound)
+            {
+                contentEndPx = cached.Metrics.ContentEndPx;
+                hasContentBound = true;
+            }
         }
 
         double taskbarWidthDip = trayRect.Width / scale;
-        bool isCompactVertical = taskbarWidthDip < CompactVerticalThresholdDip;
+        double availableGapDip = (anchorBottomPx - contentEndPx) / scale;
+        TaskbarClockDensity density = ResolveVerticalDensity(
+            availableGapDip,
+            hasContentBound,
+            taskbarWidthDip,
+            _lastResolvedDensity);
+        _lastResolvedDensity = density;
 
+        if (density == TaskbarClockDensity.HiddenNoSpace)
+        {
+            return CreateHiddenPlacement(
+                edge, density, trayHwnd,
+                taskbarLeftDip, taskbarTopDip, taskbarRightDip, taskbarBottomDip,
+                monitorLeftDip, monitorTopDip, monitorRightDip, monitorBottomDip,
+                scale);
+        }
+
+        bool isCompactVertical = density == TaskbarClockDensity.CompactVertical;
         double widgetWidthDip = Math.Max(40, taskbarWidthDip - 4);
         double widgetHeightDip = isCompactVertical ? 38 : 40;
-        double leftDip = taskbarLeftDip + (taskbarWidthDip - widgetWidthDip) / 2.0;
 
-        int gapScaled = (int)Math.Round(Math.Max(2, horizontalOffsetPx) * scale);
+        int widgetWidthPx = (int)Math.Round(widgetWidthDip * scale);
         int widgetHeightPx = (int)Math.Round(widgetHeightDip * scale);
+        if (ownWindowHandle != IntPtr.Zero &&
+            NativeMethods.IsWindowVisible(ownWindowHandle) &&
+            NativeMethods.GetWindowRect(ownWindowHandle, out var ownRect) &&
+            ownRect.Width > (int)(32 * scale) &&
+            ownRect.Height > (int)(26 * scale))
+        {
+            widgetWidthPx = ownRect.Width;
+            widgetHeightPx = ownRect.Height;
+        }
+
+        int leftPx = trayRect.Left + (trayRect.Width - widgetWidthPx) / 2;
+        int gapScaled = (int)Math.Round(Math.Max(2, horizontalOffsetPx) * scale);
         int topPx = anchorBottomPx - gapScaled - widgetHeightPx;
 
         int minTopPx = trayRect.Top + (int)Math.Round(8 * scale);
@@ -477,10 +718,12 @@ public sealed class TaskbarPositionService
         return new TaskbarPlacement(
             ShouldBeVisible: true,
             Edge: edge,
-            IsCompactVertical: isCompactVertical,
+            Density: density,
             TaskbarHwnd: trayHwnd,
             TrayNotifyHwnd: notifyHwnd,
-            LeftDip: leftDip,
+            LeftPx: leftPx,
+            TopPx: topPx,
+            LeftDip: leftPx / scale,
             TopDip: topPx / scale,
             WidthDip: widgetWidthDip,
             HeightDip: widgetHeightDip,
@@ -503,17 +746,19 @@ public sealed class TaskbarPositionService
         double scale)
     {
         long nowMs = Environment.TickCount64;
-        bool edgeChanged = edge != _lastProbedEdge || trayHwnd != _lastProbedTrayHwnd;
-        bool geometryChanged = edgeChanged ||
+        bool edgeOrDpiChanged = edge != _lastProbedEdge ||
+                                trayHwnd != _lastProbedTrayHwnd ||
+                                Math.Abs(scale - _lastProbedScale) > 0.01;
+        bool geometryChanged = edgeOrDpiChanged ||
                                trayRect.Left != _lastProbedTrayLeft ||
                                trayRect.Top != _lastProbedTrayTop ||
                                trayRect.Width != _lastProbedTrayWidth ||
                                trayRect.Height != _lastProbedTrayHeight ||
                                notifyPrimaryEdgePx != _lastProbedNotifyPrimaryEdge;
 
-        // Immediately discard stale cache when taskbar moves to another monitor edge
-        if (edgeChanged)
-            Volatile.Write(ref _cachedAnchor, null);
+        // Immediately discard stale cache when taskbar moves edge or monitor scale changes
+        if (edgeOrDpiChanged)
+            Volatile.Write(ref _cachedSpace, null);
 
         if (!geometryChanged && (nowMs - Volatile.Read(ref _lastProbeTickMs)) < ObstacleRefreshIntervalMs)
             return;
@@ -528,6 +773,7 @@ public sealed class TaskbarPositionService
         _lastProbedTrayWidth = trayRect.Width;
         _lastProbedTrayHeight = trayRect.Height;
         _lastProbedNotifyPrimaryEdge = notifyPrimaryEdgePx;
+        _lastProbedScale = scale;
         Volatile.Write(ref _lastProbeTickMs, nowMs);
 
         // Per Microsoft UIA guidelines, always run cross-process UIA queries on an MTA background thread
@@ -536,15 +782,12 @@ public sealed class TaskbarPositionService
             try
             {
                 var buttons = QueryTaskbarShellButtons(trayHwnd);
-                int newAnchor = edge is TaskbarEdge.Left or TaskbarEdge.Right
-                    ? ComputeAdjustedAnchorBottomPx(notifyPrimaryEdgePx, trayRect.Top, trayRect.Height, scale, buttons)
-                    : ComputeAdjustedAnchorRightPx(notifyPrimaryEdgePx, trayRect.Left, trayRect.Width, scale, buttons);
+                TaskbarSpaceMetrics metrics = edge is TaskbarEdge.Left or TaskbarEdge.Right
+                    ? ComputeVerticalSpaceMetrics(notifyPrimaryEdgePx, trayRect.Top, trayRect.Height, scale, buttons)
+                    : ComputeHorizontalSpaceMetrics(notifyPrimaryEdgePx, trayRect.Left, trayRect.Width, scale, buttons);
 
-                CachedObstacleAnchor? next = newAnchor < notifyPrimaryEdgePx
-                    ? new CachedObstacleAnchor(edge, trayHwnd, newAnchor)
-                    : null;
-
-                CachedObstacleAnchor? prev = Interlocked.Exchange(ref _cachedAnchor, next);
+                var next = new CachedSpaceState(edge, trayHwnd, metrics);
+                CachedSpaceState? prev = Interlocked.Exchange(ref _cachedSpace, next);
                 if (!Equals(prev, next))
                     ObstaclesChanged?.Invoke();
             }
@@ -561,7 +804,7 @@ public sealed class TaskbarPositionService
 
     private static List<TaskbarShellButton> QueryTaskbarShellButtons(IntPtr trayHwnd)
     {
-        var list = new List<TaskbarShellButton>(12);
+        var list = new List<TaskbarShellButton>(20);
         AutomationElement? taskbar = AutomationElement.FromHandle(trayHwnd);
         if (taskbar is null) return list;
 
@@ -615,6 +858,7 @@ public sealed class TaskbarPositionService
 
     private static TaskbarPlacement CreateHiddenPlacement(
         TaskbarEdge edge,
+        TaskbarClockDensity density,
         IntPtr trayHwnd,
         double taskbarLeftDip,
         double taskbarTopDip,
@@ -629,9 +873,11 @@ public sealed class TaskbarPositionService
         return new TaskbarPlacement(
             ShouldBeVisible: false,
             Edge: edge,
-            IsCompactVertical: edge is TaskbarEdge.Left or TaskbarEdge.Right,
+            Density: density,
             TaskbarHwnd: trayHwnd,
             TrayNotifyHwnd: IntPtr.Zero,
+            LeftPx: 0,
+            TopPx: 0,
             LeftDip: 0,
             TopDip: 0,
             WidthDip: 0,
@@ -659,9 +905,11 @@ public sealed class TaskbarPositionService
         return new TaskbarPlacement(
             ShouldBeVisible: true,
             Edge: TaskbarEdge.Bottom,
-            IsCompactVertical: false,
+            Density: TaskbarClockDensity.FullHorizontal,
             TaskbarHwnd: IntPtr.Zero,
             TrayNotifyHwnd: IntPtr.Zero,
+            LeftPx: (int)Math.Round(left),
+            TopPx: (int)Math.Round(top),
             LeftDip: left,
             TopDip: top,
             WidthDip: 0,
