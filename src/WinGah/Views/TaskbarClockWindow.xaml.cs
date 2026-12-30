@@ -16,14 +16,27 @@ public partial class TaskbarClockWindow : Window
 
     // Non-zero 1/255 alpha brushes: visually identical to Transparent on dark/light taskbars,
     // yet Windows WS_EX_LAYERED hit-testing treats 100% of the pill area (not just glyph strokes!) as clickable.
-    private static readonly SolidColorBrush HitTestDarkIdleBrush = new(Color.FromArgb(1, 0, 0, 0));
-    private static readonly SolidColorBrush HitTestLightIdleBrush = new(Color.FromArgb(1, 255, 255, 255));
+    private static readonly SolidColorBrush HitTestDarkIdleBrush = CreateFrozenBrush(Color.FromArgb(1, 0, 0, 0));
+    private static readonly SolidColorBrush HitTestLightIdleBrush = CreateFrozenBrush(Color.FromArgb(1, 255, 255, 255));
+    private static readonly SolidColorBrush LightTimeBrush = CreateFrozenBrush(Color.FromRgb(17, 24, 39));
+    private static readonly SolidColorBrush LightDateBrush = CreateFrozenBrush(Color.FromRgb(31, 41, 55));
+    private static readonly SolidColorBrush DarkTimeBrush = CreateFrozenBrush(Color.FromRgb(248, 250, 252));
+    private static readonly SolidColorBrush DarkDateBrush = CreateFrozenBrush(Color.FromRgb(226, 232, 240));
+    private static readonly SolidColorBrush LightHoverBgBrush = CreateFrozenBrush(Color.FromArgb(16, 0, 0, 0));
+    private static readonly SolidColorBrush LightOpenBgBrush = CreateFrozenBrush(Color.FromArgb(26, 0, 0, 0));
+    private static readonly SolidColorBrush DarkHoverBgBrush = CreateFrozenBrush(Color.FromArgb(20, 255, 255, 255));
+    private static readonly SolidColorBrush DarkOpenBgBrush = CreateFrozenBrush(Color.FromArgb(32, 255, 255, 255));
+    private static readonly SolidColorBrush LightHoverBorderBrush = CreateFrozenBrush(Color.FromArgb(24, 0, 0, 0));
+    private static readonly SolidColorBrush DarkHoverBorderBrush = CreateFrozenBrush(Color.FromArgb(26, 255, 255, 255));
 
-    static TaskbarClockWindow()
+    private static SolidColorBrush CreateFrozenBrush(Color c)
     {
-        HitTestDarkIdleBrush.Freeze();
-        HitTestLightIdleBrush.Freeze();
+        var b = new SolidColorBrush(c);
+        b.Freeze();
+        return b;
     }
+
+    private string _lastTooltip = "";
 
     private bool _isLightTaskbar;
     private bool _isHovered;
@@ -226,7 +239,11 @@ public partial class TaskbarClockWindow : Window
             TimeText.Text = timeText;
         if (DateText.Text != dateText)
             DateText.Text = dateText;
-        ToolTip = tooltip;
+        if (!string.Equals(_lastTooltip, tooltip, StringComparison.Ordinal))
+        {
+            _lastTooltip = tooltip;
+            ToolTip = tooltip;
+        }
     }
 
     public void ApplyTaskbarAppearance(bool isLightTaskbar, string accentHex)
@@ -237,19 +254,19 @@ public partial class TaskbarClockWindow : Window
         try
         {
             var accent = (Color)ColorConverter.ConvertFromString(accentHex);
-            ActiveBar.Background = new SolidColorBrush(accent);
+            ActiveBar.Background = CreateFrozenBrush(accent);
         }
         catch { }
 
         if (_isLightTaskbar)
         {
-            TimeText.Foreground = new SolidColorBrush(Color.FromRgb(17, 24, 39));
-            DateText.Foreground = new SolidColorBrush(Color.FromRgb(31, 41, 55));
+            TimeText.Foreground = LightTimeBrush;
+            DateText.Foreground = LightDateBrush;
         }
         else
         {
-            TimeText.Foreground = new SolidColorBrush(Color.FromRgb(248, 250, 252));
-            DateText.Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240));
+            TimeText.Foreground = DarkTimeBrush;
+            DateText.Foreground = DarkDateBrush;
         }
 
         RefreshPillVisual();
@@ -266,11 +283,9 @@ public partial class TaskbarClockWindow : Window
         if (_isHovered || _isFlyoutOpen)
         {
             PillBorder.Background = _isLightTaskbar
-                ? new SolidColorBrush(Color.FromArgb(_isFlyoutOpen ? (byte)26 : (byte)16, 0, 0, 0))
-                : new SolidColorBrush(Color.FromArgb(_isFlyoutOpen ? (byte)32 : (byte)20, 255, 255, 255));
-            PillBorder.BorderBrush = _isLightTaskbar
-                ? new SolidColorBrush(Color.FromArgb(24, 0, 0, 0))
-                : new SolidColorBrush(Color.FromArgb(26, 255, 255, 255));
+                ? (_isFlyoutOpen ? LightOpenBgBrush : LightHoverBgBrush)
+                : (_isFlyoutOpen ? DarkOpenBgBrush : DarkHoverBgBrush);
+            PillBorder.BorderBrush = _isLightTaskbar ? LightHoverBorderBrush : DarkHoverBorderBrush;
         }
         else
         {

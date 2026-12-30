@@ -34,17 +34,27 @@
         <!-- ==================== MAIN CALENDAR / TOOLS CARD (RIGHT SIDE) ==================== -->
         <Border x:Name="MainCardBorder"
                 Grid.Column="0"
-                CornerRadius="18"
-                BorderThickness="1"
-                BorderBrush="{DynamicResource CardBorderBrush}"
-                Background="{DynamicResource WindowBgBrush}"
                 VerticalAlignment="Bottom"
-                Height="584">
-            <Border.Effect>
-                <DropShadowEffect BlurRadius="28" ShadowDepth="6" Direction="270" Opacity="0.45" Color="#000000"/>
-            </Border.Effect>
+                Height="584"
+                Background="Transparent"
+                BorderThickness="0">
+            <Grid>
+                <!-- Static shadow & glass backdrop sibling: DropShadowEffect is NEVER re-blurred by clock ticks or seasonal particles! -->
+                <Border x:Name="MainCardShadowBorder"
+                        CornerRadius="18"
+                        Background="{DynamicResource WindowBgBrush}"
+                        IsHitTestVisible="False">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="28" ShadowDepth="6" Direction="270" Opacity="0.45" Color="#000000" RenderingBias="Performance"/>
+                    </Border.Effect>
+                </Border>
 
-            <Grid x:Name="MainClipGrid" SizeChanged="OnMainClipGridSizeChanged">
+                <!-- Crisp content layer with NO Effect ancestor (full ClearType sharpness & zero per-frame shadow re-rasterization) -->
+                <Border CornerRadius="18"
+                        BorderThickness="1"
+                        BorderBrush="{DynamicResource CardBorderBrush}"
+                        Background="Transparent">
+                    <Grid x:Name="MainClipGrid" SizeChanged="OnMainClipGridSizeChanged">
                 <!-- Ambient Seasonal Dual Radial Glows -->
                 <Ellipse Width="280" Height="280"
                          HorizontalAlignment="Left" VerticalAlignment="Top"
@@ -1665,28 +1675,39 @@
                                FontWeight="Bold"
                                Foreground="{DynamicResource AccentOnFillBrush}"/>
                 </Border>
+                    </Grid>
+                </Border>
             </Grid>
         </Border>
 
         <!-- ==================== COLLAPSIBLE SIDE EVENTS & NOTES CARD (LEFT OF MAIN CARD) ==================== -->
         <Border x:Name="SideCardBorder"
                 Grid.Column="2"
-                CornerRadius="18"
-                BorderThickness="1"
-                BorderBrush="{DynamicResource CardBorderBrush}"
-                Background="{DynamicResource SideCardBgBrush}"
                 VerticalAlignment="Bottom"
                 Height="556"
+                Background="Transparent"
+                BorderThickness="0"
                 Visibility="Collapsed"
                 Opacity="0">
             <Border.RenderTransform>
                 <TranslateTransform x:Name="SideCardTranslate" X="-26"/>
             </Border.RenderTransform>
-            <Border.Effect>
-                <DropShadowEffect BlurRadius="24" ShadowDepth="5" Direction="270" Opacity="0.40" Color="#000000"/>
-            </Border.Effect>
 
-            <Grid Margin="14,13,14,14">
+            <Grid>
+                <Border x:Name="SideCardShadowBorder"
+                        CornerRadius="18"
+                        Background="{DynamicResource SideCardBgBrush}"
+                        IsHitTestVisible="False">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="24" ShadowDepth="5" Direction="270" Opacity="0.40" Color="#000000" RenderingBias="Performance"/>
+                    </Border.Effect>
+                </Border>
+
+                <Border CornerRadius="18"
+                        BorderThickness="1"
+                        BorderBrush="{DynamicResource CardBorderBrush}"
+                        Background="Transparent">
+                    <Grid Margin="14,13,14,14">
                 <!-- SIDE VIEW A: DAY DETAILS (Date + Copy + Personal Notes + Official Occasions) -->
                 <DockPanel x:Name="SideDetailsView" Visibility="Visible">
                     <!-- Header: Selected Date + Close Button -->
@@ -2205,6 +2226,8 @@
                         <StackPanel x:Name="SearchResultsListPanel" Margin="0,0,5,0"/>
                     </ScrollViewer>
                 </DockPanel>
+                    </Grid>
+                </Border>
             </Grid>
         </Border>
     </Grid>

@@ -13,6 +13,24 @@ public sealed class TrayIconService : IDisposable
     private const uint TrayIconId = 1;
     private static readonly FontFamily EmbeddedEstedadFont =
         new(new Uri("pack://application:,,,/WinGah;component/Assets/Fonts/"), "./#Estedad");
+    private static readonly Typeface DayTypeface =
+        new(EmbeddedEstedadFont, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+    private static readonly Pen IconBorderPen = CreateFrozenPen(Color.FromArgb(140, 255, 255, 255), 1.2);
+    private static readonly SolidColorBrush TopStripBrush = CreateFrozenBrush(Color.FromArgb(75, 255, 255, 255));
+
+    private static SolidColorBrush CreateFrozenBrush(Color color)
+    {
+        var b = new SolidColorBrush(color);
+        b.Freeze();
+        return b;
+    }
+
+    private static Pen CreateFrozenPen(Color color, double thickness)
+    {
+        var p = new Pen(CreateFrozenBrush(color), thickness);
+        p.Freeze();
+        return p;
+    }
 
     private readonly HwndSource _hwndSource;
     private readonly uint _taskbarCreatedMsg;
@@ -158,12 +176,12 @@ public sealed class TrayIconService : IDisposable
         {
             // Rounded calendar badge background
             var bgBrush = new LinearGradientBrush(accentColor, darkerAccent, new Point(0, 0), new Point(1, 1));
-            var borderPen = new Pen(new SolidColorBrush(Color.FromArgb(140, 255, 255, 255)), 1.2);
-            dc.DrawRoundedRectangle(bgBrush, borderPen, new Rect(1.5, 1.5, size - 3, size - 3), 7, 7);
+            bgBrush.Freeze();
+            dc.DrawRoundedRectangle(bgBrush, IconBorderPen, new Rect(1.5, 1.5, size - 3, size - 3), 7, 7);
 
             // Top calendar binding strip
             dc.DrawRoundedRectangle(
-                new SolidColorBrush(Color.FromArgb(75, 255, 255, 255)),
+                TopStripBrush,
                 null,
                 new Rect(6, 4.2, size - 12, 3.0),
                 1.5, 1.5);
@@ -171,17 +189,12 @@ public sealed class TrayIconService : IDisposable
             // Persian day numeral
             string dayText = PersianCalendarEngine.ToPersianDigits(day);
             double fontSize = day >= 10 ? 17.5 : 19.5;
-            var typeface = new Typeface(
-                EmbeddedEstedadFont,
-                FontStyles.Normal,
-                FontWeights.Bold,
-                FontStretches.Normal);
 
             var formatted = new FormattedText(
                 dayText,
                 CultureInfo.InvariantCulture,
                 FlowDirection.LeftToRight,
-                typeface,
+                DayTypeface,
                 fontSize,
                 Brushes.White,
                 1.0);

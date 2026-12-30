@@ -24,15 +24,27 @@ public sealed class EventsRepository
     }
 
     private readonly PersianCalendarEngine _calendar;
+    private readonly object _loadLock = new();
     private readonly Dictionary<(int Month, int Day), List<CalendarEvent>> _persianSimple = [];
     private readonly Dictionary<(int Month, int Day), List<CalendarEvent>> _hijriSimple = [];
     private readonly Dictionary<(int Month, int Day), List<CalendarEvent>> _gregorianSimple = [];
     private readonly List<RawEvent> _dynamicRules = [];
+    private volatile bool _isLoaded;
 
     public EventsRepository(PersianCalendarEngine calendar)
     {
         _calendar = calendar;
-        LoadEmbeddedEvents();
+    }
+
+    private void EnsureLoaded()
+    {
+        if (_isLoaded) return;
+        lock (_loadLock)
+        {
+            if (_isLoaded) return;
+            LoadEmbeddedEvents();
+            _isLoaded = true;
+        }
     }
 
     private void LoadEmbeddedEvents()
@@ -100,6 +112,7 @@ public sealed class EventsRepository
         bool includeAncient = true,
         bool includeInternational = true)
     {
+        EnsureLoaded();
         ShamsiDate shamsi = _calendar.ToShamsi(date);
         HijriDate hijri = _calendar.ToHijri(date, hijriOffset);
         var result = new List<CalendarEvent>(4);

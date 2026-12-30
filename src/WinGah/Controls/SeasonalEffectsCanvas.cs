@@ -2,16 +2,20 @@ using System.Diagnostics;
 using System.Windows;
 using System.Windows.Media;
 using WinGah.Models;
+using WinGah.Services;
 
 namespace WinGah.Controls;
 
 /// <summary>
-/// Ultra-lightweight GPU-composited seasonal ambient particle layer.
-/// Uses direct OnRender drawing with zero per-frame UIElement allocations,
-/// and completely unsubscribes from CompositionTarget.Rendering when stopped (0% idle CPU).
+/// Ultra-lightweight adaptive seasonal ambient particle layer.
+/// - Zero per-frame brush or transform heap allocations (pre-baked frozen brush buckets + reused MatrixTransforms).
+/// - Automatically adapts to GraphicsPerformanceService (Tier 0 = auto-disabled, Tier 1 = ~30 FPS &amp; 65% count, Tier 2 = ~60 FPS).
+/// - Completely unsubscribes from CompositionTarget.Rendering when stopped (0% idle CPU).
 /// </summary>
 public sealed class SeasonalEffectsCanvas : FrameworkElement
 {
+    private const int AlphaBuckets = 16;
+
     private struct Particle
     {
         public double X;
@@ -31,10 +35,13 @@ public sealed class SeasonalEffectsCanvas : FrameworkElement
     private readonly Random _rng = new();
     private readonly Stopwatch _clock = new();
     private Particle[] _particles = [];
+    private MatrixTransform[] _transforms = [];
     private SeasonKind _season = SeasonKind.None;
     private bool _isDark = true;
     private bool _isRunning;
     private double _lastTime;
+    private double _minFrameIntervalSec = 0.015;
+    private GraphicsPerformanceProfile _activeProfile = GraphicsPerformanceProfile.Full;
 
     private static readonly StreamGeometry PetalGeometry = CreatePetalGeometry();
     private static readonly StreamGeometry LeafGeometry = CreateLeafGeometry();
@@ -77,6 +84,15 @@ public sealed class SeasonalEffectsCanvas : FrameworkElement
         Color.FromRgb(251, 191, 36)
     ];
 
+    // Lazily pre-baked frozen brush lookup tables [colorIndex, alphaBucket] for zero per-frame allocations
+    private static SolidColorBrush[,]? _snowSolidDark;
+    private static RadialGradientBrush[,]? _snowGlowDark;
+    private static SolidColorBrush[,]? _snowSolidLight;
+    private static RadialGradientBrush[,]? _snowGlowLight;
+    private static SolidColorBrush[,]? _blossomSolid;
+    private static RadialGradientBrush[,]? _summerGlow;
+    private static SolidColorBrush[,]? _autumnSolid;
+
     public SeasonalEffectsCanvas()
     {
         IsHitTestVisible = false;
@@ -85,13 +101,20 @@ public sealed class SeasonalEffectsCanvas : FrameworkElement
 
     public void Configure(SeasonKind season, bool isDark, bool enabled)
     {
-        bool changed = _season != season || _isDark != isDark;
-        _season = enabled ? season : SeasonKind.None;
+        GraphicsPerformanceProfile profile = GraphicsPerformanceService.CurrentProfile;
+        bool effectiveEnabled = enabled && profile != GraphicsPerformanceProfile.SoftwareLowEnd;
+        SeasonKind targetSeason = effectiveEnabled ? season : SeasonKind.None;
+
+        bool changed = _season != targetSeason || _isDark != isDark || _activeProfile != profile;
+        _activeProfile = profile;
+        _minFrameIntervalSec = GraphicsPerformanceService.GetParticleFrameIntervalSeconds(profile);
+        _season = targetSeason;
         _isDark = isDark;
 
         if (_season == SeasonKind.None)
         {
             _particles = [];
+            _transforms = [];
             Stop();
             InvalidateVisual();
             return;
@@ -106,8 +129,10 @@ public sealed class SeasonalEffectsCanvas : FrameworkElement
 
     public void Start()
     {
-        if (_season == SeasonKind.None) return;
-        if (_particles.Length == 0) InitializeParticles();
+        if (_season == SeasonKind.None || _activeProfile == GraphicsPerformanceProfile.SoftwareLowEnd)
+            return;
+        if (_particles.Length == 0)
+            InitializeParticles();
         if (_isRunning) return;
 
         _isRunning = true;
@@ -129,7 +154,7 @@ public sealed class SeasonalEffectsCanvas : FrameworkElement
         double w = ActualWidth > 20 ? ActualWidth : 368;
         double h = ActualHeight > 20 ? ActualHeight : 540;
 
-        int count = _season switch
+        int baseCount = _season switch
         {
             SeasonKind.Winter => 24,
             SeasonKind.Spring => 16,
@@ -138,10 +163,15 @@ public sealed class SeasonalEffectsCanvas : FrameworkElement
             _ => 0
         };
 
+        double scale = GraphicsPerformanceService.GetParticleCountScale(_activeProfile);
+        int count = baseCount > 0 ? Math.Max(6, (int)Math.Round(baseCount * scale)) : 0;
+
         _particles = new Particle[count];
+        _transforms = new MatrixTransform[count];
         for (int i = 0; i < count; i++)
         {
             _particles[i] = SpawnParticle(w, h, randomY: true);
+            _transforms[i] = new MatrixTransform();
         }
     }
 
@@ -163,7 +193,7 @@ public sealed class SeasonalEffectsCanvas : FrameworkElement
                 p.DriftX = -5 + _rng.NextDouble() * 11;
                 p.SwayAmp = 7 + _rng.NextDouble() * 13;
                 p.SwayFreq = 0.6 + _rng.NextDouble() * 0.9;
-                p.Spin = (-20 + _rng.NextDouble() * 40);
+                p.Spin = -20 + _rng.NextDouble() * 40;
                 p.Alpha = _isDark ? (0.20 + _rng.NextDouble() * 0.42) : (0.18 + _rng.NextDouble() * 0.34);
                 p.ColorIndex = _rng.Next(3);
                 break;
@@ -212,8 +242,8 @@ public sealed class SeasonalEffectsCanvas : FrameworkElement
     {
         double now = _clock.Elapsed.TotalSeconds;
         double dt = now - _lastTime;
-        if (dt < 0.014) return; // Cap smoothly ~60fps
-        if (dt > 0.08) dt = 0.016;
+        if (dt < _minFrameIntervalSec) return;
+        if (dt > 0.09) dt = _minFrameIntervalSec;
         _lastTime = now;
 
         double w = ActualWidth > 20 ? ActualWidth : 368;
@@ -252,82 +282,139 @@ public sealed class SeasonalEffectsCanvas : FrameworkElement
 
         double now = _clock.Elapsed.TotalSeconds;
 
-        for (int i = 0; i < _particles.Length; i++)
+        switch (_season)
         {
-            ref readonly var p = ref _particles[i];
+            case SeasonKind.Winter:
+                {
+                    SolidColorBrush[,] solidTable = _isDark
+                        ? (_snowSolidDark ??= BuildSolidTable(SnowColorsDark))
+                        : (_snowSolidLight ??= BuildSolidTable(SnowColorsLight));
+                    RadialGradientBrush[,] glowTable = _isDark
+                        ? (_snowGlowDark ??= BuildGlowTable(SnowColorsDark))
+                        : (_snowGlowLight ??= BuildGlowTable(SnowColorsLight));
+                    int colorCount = solidTable.GetLength(0);
 
-            switch (_season)
-            {
-                case SeasonKind.Winter:
+                    for (int i = 0; i < _particles.Length; i++)
                     {
-                        var palette = _isDark ? SnowColorsDark : SnowColorsLight;
-                        Color c = palette[p.ColorIndex % palette.Length];
-                        byte a = (byte)(p.Alpha * 255);
-                        var brush = new SolidColorBrush(Color.FromArgb(a, c.R, c.G, c.B));
+                        ref readonly var p = ref _particles[i];
+                        int ci = p.ColorIndex % colorCount;
+                        int bi = ToAlphaBucket(p.Alpha);
+                        var center = new Point(p.X, p.Y);
 
                         if (p.Size > 3.0)
                         {
-                            // Soft glowing frost flake (gentle, never obscures UI text)
-                            var glow = new RadialGradientBrush(
-                                Color.FromArgb(a, c.R, c.G, c.B),
-                                Color.FromArgb(0, c.R, c.G, c.B));
-                            dc.DrawEllipse(glow, null, new Point(p.X, p.Y), p.Size * 1.45, p.Size * 1.45);
-                            dc.DrawEllipse(brush, null, new Point(p.X, p.Y), p.Size * 0.48, p.Size * 0.48);
+                            dc.DrawEllipse(glowTable[ci, bi], null, center, p.Size * 1.45, p.Size * 1.45);
+                            dc.DrawEllipse(solidTable[ci, bi], null, center, p.Size * 0.48, p.Size * 0.48);
                         }
                         else
                         {
-                            dc.DrawEllipse(brush, null, new Point(p.X, p.Y), p.Size, p.Size);
+                            dc.DrawEllipse(solidTable[ci, bi], null, center, p.Size, p.Size);
                         }
-                        break;
                     }
+                    break;
+                }
 
-                case SeasonKind.Spring:
+            case SeasonKind.Spring:
+                {
+                    SolidColorBrush[,] solidTable = _blossomSolid ??= BuildSolidTable(BlossomColors);
+                    int colorCount = solidTable.GetLength(0);
+
+                    for (int i = 0; i < _particles.Length; i++)
                     {
-                        Color c = BlossomColors[p.ColorIndex % BlossomColors.Length];
-                        byte a = (byte)(p.Alpha * 255);
-                        var brush = new SolidColorBrush(Color.FromArgb(a, c.R, c.G, c.B));
+                        ref readonly var p = ref _particles[i];
                         double scale = p.Size / 10.0;
+                        Matrix m = Matrix.Identity;
+                        m.Scale(scale, scale);
+                        m.Rotate(p.Angle);
+                        m.Translate(p.X, p.Y);
+                        _transforms[i].Matrix = m;
 
-                        dc.PushTransform(new TranslateTransform(p.X, p.Y));
-                        dc.PushTransform(new RotateTransform(p.Angle));
-                        dc.PushTransform(new ScaleTransform(scale, scale));
-                        dc.DrawGeometry(brush, null, PetalGeometry);
+                        dc.PushTransform(_transforms[i]);
+                        dc.DrawGeometry(solidTable[p.ColorIndex % colorCount, ToAlphaBucket(p.Alpha)], null, PetalGeometry);
                         dc.Pop();
-                        dc.Pop();
-                        dc.Pop();
-                        break;
                     }
+                    break;
+                }
 
-                case SeasonKind.Summer:
+            case SeasonKind.Summer:
+                {
+                    RadialGradientBrush[,] glowTable = _summerGlow ??= BuildGlowTable(SummerColors);
+                    int colorCount = glowTable.GetLength(0);
+
+                    for (int i = 0; i < _particles.Length; i++)
                     {
-                        Color c = SummerColors[p.ColorIndex % SummerColors.Length];
+                        ref readonly var p = ref _particles[i];
                         double pulse = 0.65 + 0.35 * Math.Sin(now * 1.4 + p.Phase);
-                        byte a = (byte)(p.Alpha * pulse * 255);
-                        var grad = new RadialGradientBrush(
-                            Color.FromArgb(a, c.R, c.G, c.B),
-                            Color.FromArgb(0, c.R, c.G, c.B));
-                        dc.DrawEllipse(grad, null, new Point(p.X, p.Y), p.Size * 1.9, p.Size * 1.9);
-                        break;
+                        int bi = ToAlphaBucket(p.Alpha * pulse);
+                        dc.DrawEllipse(glowTable[p.ColorIndex % colorCount, bi], null, new Point(p.X, p.Y), p.Size * 1.9, p.Size * 1.9);
                     }
+                    break;
+                }
 
-                case SeasonKind.Autumn:
+            case SeasonKind.Autumn:
+                {
+                    SolidColorBrush[,] solidTable = _autumnSolid ??= BuildSolidTable(AutumnColors);
+                    int colorCount = solidTable.GetLength(0);
+
+                    for (int i = 0; i < _particles.Length; i++)
                     {
-                        Color c = AutumnColors[p.ColorIndex % AutumnColors.Length];
-                        byte a = (byte)(p.Alpha * 255);
-                        var brush = new SolidColorBrush(Color.FromArgb(a, c.R, c.G, c.B));
+                        ref readonly var p = ref _particles[i];
                         double scale = p.Size / 10.0;
+                        Matrix m = Matrix.Identity;
+                        m.Scale(scale, scale);
+                        m.Rotate(p.Angle);
+                        m.Translate(p.X, p.Y);
+                        _transforms[i].Matrix = m;
 
-                        dc.PushTransform(new TranslateTransform(p.X, p.Y));
-                        dc.PushTransform(new RotateTransform(p.Angle));
-                        dc.PushTransform(new ScaleTransform(scale, scale));
-                        dc.DrawGeometry(brush, null, LeafGeometry);
+                        dc.PushTransform(_transforms[i]);
+                        dc.DrawGeometry(solidTable[p.ColorIndex % colorCount, ToAlphaBucket(p.Alpha)], null, LeafGeometry);
                         dc.Pop();
-                        dc.Pop();
-                        dc.Pop();
-                        break;
                     }
+                    break;
+                }
+        }
+    }
+
+    private static int ToAlphaBucket(double alpha)
+    {
+        int idx = (int)Math.Round(Math.Clamp(alpha, 0.0, 1.0) * (AlphaBuckets - 1));
+        return Math.Clamp(idx, 0, AlphaBuckets - 1);
+    }
+
+    private static SolidColorBrush[,] BuildSolidTable(Color[] palette)
+    {
+        var table = new SolidColorBrush[palette.Length, AlphaBuckets];
+        for (int c = 0; c < palette.Length; c++)
+        {
+            Color col = palette[c];
+            for (int b = 0; b < AlphaBuckets; b++)
+            {
+                byte a = (byte)Math.Round((b / (double)(AlphaBuckets - 1)) * 255.0);
+                var brush = new SolidColorBrush(Color.FromArgb(a, col.R, col.G, col.B));
+                brush.Freeze();
+                table[c, b] = brush;
             }
         }
+        return table;
+    }
+
+    private static RadialGradientBrush[,] BuildGlowTable(Color[] palette)
+    {
+        var table = new RadialGradientBrush[palette.Length, AlphaBuckets];
+        for (int c = 0; c < palette.Length; c++)
+        {
+            Color col = palette[c];
+            for (int b = 0; b < AlphaBuckets; b++)
+            {
+                byte a = (byte)Math.Round((b / (double)(AlphaBuckets - 1)) * 255.0);
+                var brush = new RadialGradientBrush(
+                    Color.FromArgb(a, col.R, col.G, col.B),
+                    Color.FromArgb(0, col.R, col.G, col.B));
+                brush.Freeze();
+                table[c, b] = brush;
+            }
+        }
+        return table;
     }
 
     private static StreamGeometry CreatePetalGeometry()

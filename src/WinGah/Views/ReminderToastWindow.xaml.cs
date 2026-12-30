@@ -11,10 +11,37 @@ namespace WinGah.Views;
 
 public partial class ReminderToastWindow : Window
 {
-    private static readonly Geometry BellGeometry = Geometry.Parse(
+    private static readonly Geometry BellGeometry = CreateFrozenGeometry(
         "M10,3 A4.8,4.8 0 0 0 5.2,7.8 V11.5 L3.8,13.5 H16.2 L14.8,11.5 V7.8 A4.8,4.8 0 0 0 10,3 Z M8.5,16 A1.6,1.6 0 0 0 11.5,16");
-    private static readonly Geometry CrescentGeometry = Geometry.Parse(
+    private static readonly Geometry CrescentGeometry = CreateFrozenGeometry(
         "M12.5,2.5 A7.5,7.5 0 1 0 18.2,14.6 A6.1,6.1 0 1 1 12.5,2.5 Z");
+
+    private static readonly RadialGradientBrush ReminderGlowBrush = CreateFrozenRadialGlow(Color.FromArgb(42, 251, 191, 36));
+    private static readonly SolidColorBrush ReminderIconBgBrush = CreateFrozenBrush(Color.FromArgb(36, 251, 191, 36));
+    private static readonly SolidColorBrush ReminderIconBorderBrush = CreateFrozenBrush(Color.FromArgb(80, 251, 191, 36));
+    private static readonly SolidColorBrush ReminderGoldBrush = CreateFrozenBrush(Color.FromRgb(251, 191, 36));
+    private static readonly SolidColorBrush ReminderPillBgBrush = CreateFrozenBrush(Color.FromArgb(40, 251, 191, 36));
+
+    private static Geometry CreateFrozenGeometry(string pathData)
+    {
+        Geometry g = Geometry.Parse(pathData);
+        if (g.CanFreeze) g.Freeze();
+        return g;
+    }
+
+    private static SolidColorBrush CreateFrozenBrush(Color c)
+    {
+        var b = new SolidColorBrush(c);
+        b.Freeze();
+        return b;
+    }
+
+    private static RadialGradientBrush CreateFrozenRadialGlow(Color innerColor)
+    {
+        var b = new RadialGradientBrush(innerColor, Colors.Transparent);
+        b.Freeze();
+        return b;
+    }
 
     private DateNoteItem? _activeNote;
     private ShamsiDate _activeDate;
@@ -27,6 +54,7 @@ public partial class ReminderToastWindow : Window
     public ReminderToastWindow()
     {
         InitializeComponent();
+        GraphicsPerformanceService.ConfigureCardShadow(CardShadowBorder);
         SourceInitialized += (_, _) =>
         {
             IntPtr hwnd = new WindowInteropHelper(this).Handle;
@@ -40,7 +68,7 @@ public partial class ReminderToastWindow : Window
 
     private void OnToastClipSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        ToastClipGrid.Clip = new RectangleGeometry(new Rect(0, 0, e.NewSize.Width, e.NewSize.Height), 15, 15);
+        ToastClipGrid.Clip = GraphicsPerformanceService.CreateFrozenRoundedClip(e.NewSize.Width, e.NewSize.Height, 15);
     }
 
     public void ShowReminder(
@@ -56,16 +84,16 @@ public partial class ReminderToastWindow : Window
         _activeNote = note;
         _activeDate = shamsiToday;
 
-        // Golden Reminder styling
-        ToastGlowEllipse.Fill = new RadialGradientBrush(Color.FromArgb(42, 251, 191, 36), Colors.Transparent);
-        ToastIconBorder.Background = new SolidColorBrush(Color.FromArgb(36, 251, 191, 36));
-        ToastIconBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(80, 251, 191, 36));
+        // Golden Reminder styling (pre-baked frozen brushes)
+        ToastGlowEllipse.Fill = ReminderGlowBrush;
+        ToastIconBorder.Background = ReminderIconBgBrush;
+        ToastIconBorder.BorderBrush = ReminderIconBorderBrush;
         ToastIconPath.Data = BellGeometry;
         ToastIconPath.Fill = Brushes.Transparent;
-        ToastIconPath.Stroke = new SolidColorBrush(Color.FromRgb(251, 191, 36));
+        ToastIconPath.Stroke = ReminderGoldBrush;
         ToastIconPath.StrokeThickness = 1.75;
-        ToastTimePillBorder.Background = new SolidColorBrush(Color.FromArgb(40, 251, 191, 36));
-        ToastTimePillText.Foreground = new SolidColorBrush(Color.FromRgb(251, 191, 36));
+        ToastTimePillBorder.Background = ReminderPillBgBrush;
+        ToastTimePillText.Foreground = ReminderGoldBrush;
 
         ReminderActionsGrid.Visibility = Visibility.Visible;
         AdhanDismissBtn.Visibility = Visibility.Collapsed;
@@ -105,7 +133,7 @@ public partial class ReminderToastWindow : Window
         _activeDate = shamsiToday;
 
         // Crisp Theme Accent styling for Adhan
-        ToastGlowEllipse.Fill = new RadialGradientBrush((Color)FindResource("GlowColor1"), Colors.Transparent);
+        ToastGlowEllipse.Fill = CreateFrozenRadialGlow((Color)FindResource("GlowColor1"));
         ToastIconBorder.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "AccentSoftBrush");
         ToastIconBorder.SetResourceReference(System.Windows.Controls.Border.BorderBrushProperty, "AccentBrush");
         ToastIconPath.Data = CrescentGeometry;
@@ -132,7 +160,9 @@ public partial class ReminderToastWindow : Window
 
     private void PresentAnimated(bool playSound)
     {
-        Opacity = 0;
+        bool animate = GraphicsPerformanceService.ShouldAnimateWindows;
+        Opacity = animate ? 0 : 1;
+        ToastSlide.Y = 0;
         Show();
         UpdateLayout();
 
@@ -140,13 +170,16 @@ public partial class ReminderToastWindow : Window
         Left = Math.Max(8, work.Right - ActualWidth - 4);
         Top = Math.Max(8, work.Bottom - ActualHeight - 4);
 
-        var slide = new DoubleAnimation(28, 0, TimeSpan.FromMilliseconds(260))
+        if (animate)
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200));
-        ToastSlide.BeginAnimation(TranslateTransform.YProperty, slide);
-        BeginAnimation(OpacityProperty, fade);
+            var slide = new DoubleAnimation(28, 0, TimeSpan.FromMilliseconds(260))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200));
+            ToastSlide.BeginAnimation(TranslateTransform.YProperty, slide);
+            BeginAnimation(OpacityProperty, fade);
+        }
 
         if (playSound)
         {
@@ -158,6 +191,14 @@ public partial class ReminderToastWindow : Window
     {
         if (_isDismissing) return;
         _isDismissing = true;
+
+        if (!GraphicsPerformanceService.ShouldAnimateWindows)
+        {
+            _isDismissing = false;
+            Hide();
+            Dismissed?.Invoke();
+            return;
+        }
 
         var fade = new DoubleAnimation(Opacity, 0, TimeSpan.FromMilliseconds(150));
         fade.Completed += (_, _) =>

@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
 using WinGah.Interop;
+using WinGah.Services;
 
 namespace WinGah.Views;
 
@@ -19,6 +20,7 @@ public partial class TrayMenuWindow : Window
     public TrayMenuWindow()
     {
         InitializeComponent();
+        GraphicsPerformanceService.ConfigureCardShadow(MenuCardShadowBorder);
         SourceInitialized += (_, _) =>
         {
             IntPtr hwnd = new WindowInteropHelper(this).Handle;

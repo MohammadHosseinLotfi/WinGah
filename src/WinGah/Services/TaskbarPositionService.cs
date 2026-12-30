@@ -68,16 +68,23 @@ public readonly record struct TaskbarPlacement(
 
 public sealed class TaskbarPositionService
 {
-    private const int ObstacleRefreshIntervalMs = 2000;
+    private const int IdleObstacleRefreshIntervalMs = 15000;
+    private const int ActiveObstacleCooldownMs = 1500;
     private const double CompactVerticalThresholdDip = 82.0;
     private const double CompactHorizontalMinGapDip = 48.0;
     private const double CompactHorizontalEstimatedWidthDip = 48.0;
     private const double VerticalMinGapDip = 40.0;
 
+    private static readonly System.Windows.Automation.Condition TaskbarButtonCondition = new OrCondition(
+        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox),
+        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.SplitButton));
+
     private sealed record CachedSpaceState(TaskbarEdge Edge, IntPtr TrayHwnd, TaskbarSpaceMetrics Metrics);
 
     private int _probeRunning;
     private long _lastProbeTickMs;
+    private int _shellActivityDirty;
     private CachedSpaceState? _cachedSpace;
     private TaskbarClockDensity _lastResolvedDensity = TaskbarClockDensity.FullHorizontal;
     private TaskbarEdge _lastProbedEdge = TaskbarEdge.Bottom;
@@ -179,6 +186,16 @@ public sealed class TaskbarPositionService
     public void InvalidateObstacleCache()
     {
         Volatile.Write(ref _lastProbeTickMs, 0);
+        Volatile.Write(ref _shellActivityDirty, 1);
+    }
+
+    /// <summary>
+    /// Marks shell/foreground state as changed (e.g. an app opened, closed, or focused) so the next
+    /// taskbar check refreshes UIA button geometry after a gentle cooldown rather than polling every 2s while idle.
+    /// </summary>
+    public void NotifyShellActivity()
+    {
+        Volatile.Write(ref _shellActivityDirty, 1);
     }
 
     /// <summary>
@@ -760,12 +777,17 @@ public sealed class TaskbarPositionService
         if (edgeOrDpiChanged)
             Volatile.Write(ref _cachedSpace, null);
 
-        if (!geometryChanged && (nowMs - Volatile.Read(ref _lastProbeTickMs)) < ObstacleRefreshIntervalMs)
+        bool hasShellActivity = Volatile.Read(ref _shellActivityDirty) != 0;
+        long elapsedMs = nowMs - Volatile.Read(ref _lastProbeTickMs);
+        int refreshIntervalMs = hasShellActivity ? ActiveObstacleCooldownMs : IdleObstacleRefreshIntervalMs;
+
+        if (!geometryChanged && elapsedMs < refreshIntervalMs)
             return;
 
         if (Interlocked.CompareExchange(ref _probeRunning, 1, 0) != 0)
             return;
 
+        Volatile.Write(ref _shellActivityDirty, 0);
         _lastProbedEdge = edge;
         _lastProbedTrayHwnd = trayHwnd;
         _lastProbedTrayLeft = trayRect.Left;
@@ -820,12 +842,7 @@ public sealed class TaskbarPositionService
 
         using (cacheRequest.Activate())
         {
-            var cond = new OrCondition(
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox),
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.SplitButton));
-
-            AutomationElementCollection buttons = taskbar.FindAll(TreeScope.Descendants, cond);
+            AutomationElementCollection buttons = taskbar.FindAll(TreeScope.Descendants, TaskbarButtonCondition);
             if (buttons is null) return list;
 
             for (int i = 0; i < buttons.Count; i++)

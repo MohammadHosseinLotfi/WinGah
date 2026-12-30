@@ -75,13 +75,38 @@ public partial class CalendarFlyoutWindow : Window
     public bool IsOpenVisible => IsVisible && !_isClosingAnim;
     public bool WasJustClosed => (DateTime.UtcNow - _lastClosedUtc).TotalMilliseconds < 240;
 
-    // Day / Night vector path data
-    private static readonly Geometry SunGeometry = Geometry.Parse(
+    // Day / Night & UI vector path data (frozen for zero Freezable change-tracking overhead)
+    private static readonly Geometry SunGeometry = CreateFrozenGeometry(
         "M10,6.2 A3.8,3.8 0 1 1 9.99,6.2 Z M10,1.5 V3.6 M10,16.4 V18.5 M1.5,10 H3.6 M16.4,10 H18.5 M4,4 L5.5,5.5 M14.5,14.5 L16,16 M16,4 L14.5,5.5 M5.5,14.5 L4,16");
-    private static readonly Geometry MoonGeometry = Geometry.Parse(
+    private static readonly Geometry MoonGeometry = CreateFrozenGeometry(
         "M12.5,2.5 A7.5,7.5 0 1 0 18.2,14.6 A6.1,6.1 0 1 1 12.5,2.5 Z");
-    private static readonly Geometry ChevronDownGeometry = Geometry.Parse("M1,1 L4,4 L7,1");
-    private static readonly Geometry ChevronUpGeometry = Geometry.Parse("M1,4 L4,1 L7,4");
+    private static readonly Geometry ChevronDownGeometry = CreateFrozenGeometry("M1,1 L4,4 L7,1");
+    private static readonly Geometry ChevronUpGeometry = CreateFrozenGeometry("M1,4 L4,1 L7,4");
+    private static readonly Geometry DeleteCrossGeometry = CreateFrozenGeometry("M1,1 L8,8 M8,1 L1,8");
+
+    // Frozen reminder / amber brushes (avoid per-card unfrozen SolidColorBrush allocations)
+    private static readonly SolidColorBrush AmberTodayDotBrush = CreateFrozenBrush(Color.FromRgb(254, 240, 138));
+    private static readonly SolidColorBrush AmberSolidBrush = CreateFrozenBrush(Color.FromRgb(251, 191, 36));
+    private static readonly SolidColorBrush AmberDarkTextBrush = CreateFrozenBrush(Color.FromRgb(24, 18, 8));
+    private static readonly SolidColorBrush AmberSearchCardBgBrush = CreateFrozenBrush(Color.FromArgb(24, 251, 191, 36));
+    private static readonly SolidColorBrush AmberSearchCardBorderBrush = CreateFrozenBrush(Color.FromArgb(72, 251, 191, 36));
+    private static readonly SolidColorBrush AmberReminderCardBgBrush = CreateFrozenBrush(Color.FromArgb(26, 251, 191, 36));
+    private static readonly SolidColorBrush AmberReminderCardBorderBrush = CreateFrozenBrush(Color.FromArgb(80, 251, 191, 36));
+    private static readonly SolidColorBrush AmberPillBgBrush = CreateFrozenBrush(Color.FromArgb(40, 251, 191, 36));
+
+    private static Geometry CreateFrozenGeometry(string pathData)
+    {
+        Geometry g = Geometry.Parse(pathData);
+        if (g.CanFreeze) g.Freeze();
+        return g;
+    }
+
+    private static SolidColorBrush CreateFrozenBrush(Color c)
+    {
+        var b = new SolidColorBrush(c);
+        b.Freeze();
+        return b;
+    }
 
     public CalendarFlyoutWindow(
         IranClockService clock,
@@ -109,6 +134,8 @@ public partial class CalendarFlyoutWindow : Window
         _prayers = prayers;
 
         InitializeComponent();
+        GraphicsPerformanceService.ConfigureCardShadow(MainCardShadowBorder);
+        GraphicsPerformanceService.ConfigureCardShadow(SideCardShadowBorder);
 
         _notes.NotesChanged += () => Dispatcher.BeginInvoke(RefreshNotesIndicators);
 
@@ -270,6 +297,19 @@ public partial class CalendarFlyoutWindow : Window
         FlyoutSlideTransform.X = 0;
         FlyoutSlideTransform.Y = 0;
 
+        if (!GraphicsPerformanceService.ShouldAnimateWindows)
+        {
+            BeginAnimation(OpacityProperty, null);
+            Opacity = 1;
+            Show();
+            if (_hwnd != IntPtr.Zero)
+                NativeMethods.SetForegroundWindow(_hwnd);
+            Activate();
+            SeasonalEffects.Start();
+            FlyoutVisibilityChanged?.Invoke(true);
+            return;
+        }
+
         Opacity = 0;
         Show();
 
@@ -373,6 +413,14 @@ public partial class CalendarFlyoutWindow : Window
 
         SeasonalEffects.Stop();
 
+        if (!GraphicsPerformanceService.ShouldAnimateWindows)
+        {
+            Hide();
+            _isClosingAnim = false;
+            FlyoutVisibilityChanged?.Invoke(false);
+            return;
+        }
+
         var easeIn = new CubicEase { EasingMode = EasingMode.EaseIn };
         switch (_activeDockEdge)
         {
@@ -424,7 +472,7 @@ public partial class CalendarFlyoutWindow : Window
 
     private void OnMainClipGridSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        MainClipGrid.Clip = new RectangleGeometry(new Rect(0, 0, e.NewSize.Width, e.NewSize.Height), 17, 17);
+        MainClipGrid.Clip = GraphicsPerformanceService.CreateFrozenRoundedClip(e.NewSize.Width, e.NewSize.Height, 17);
     }
 
     private void OnWindowDeactivated(object? sender, EventArgs e)
@@ -731,9 +779,7 @@ public partial class CalendarFlyoutWindow : Window
                     Width = 4.2,
                     Height = 4.2,
                     Margin = cell.HasEvents ? new Thickness(1, 0, 1, 0) : new Thickness(0),
-                    Fill = new SolidColorBrush(cell.IsToday
-                        ? Color.FromRgb(254, 240, 138)
-                        : Color.FromRgb(251, 191, 36))
+                    Fill = cell.IsToday ? AmberTodayDotBrush : AmberSolidBrush
                 };
                 dotsRow.Children.Add(noteDot);
             }
@@ -1324,8 +1370,8 @@ public partial class CalendarFlyoutWindow : Window
         }
         else if (item.BadgeKind == "reminder")
         {
-            card.Background = new SolidColorBrush(Color.FromArgb(24, 251, 191, 36));
-            card.BorderBrush = new SolidColorBrush(Color.FromArgb(72, 251, 191, 36));
+            card.Background = AmberSearchCardBgBrush;
+            card.BorderBrush = AmberSearchCardBorderBrush;
         }
         else
         {
@@ -1403,7 +1449,7 @@ public partial class CalendarFlyoutWindow : Window
         }
         else if (_notes.HasActiveTodayItems(todayShamsi))
         {
-            NavNotesBadgeDot.Fill = new SolidColorBrush(Color.FromRgb(251, 191, 36));
+            NavNotesBadgeDot.Fill = AmberSolidBrush;
             NavNotesBadgeDot.Visibility = Visibility.Visible;
             NavNotesBtn.ToolTip = "یادداشت‌ها و یادآورها (به وقت تهران)";
         }
@@ -1472,8 +1518,8 @@ public partial class CalendarFlyoutWindow : Window
         }
         else if (note.HasReminder && !done)
         {
-            card.Background = new SolidColorBrush(Color.FromArgb(26, 251, 191, 36));
-            card.BorderBrush = new SolidColorBrush(Color.FromArgb(80, 251, 191, 36));
+            card.Background = AmberReminderCardBgBrush;
+            card.BorderBrush = AmberReminderCardBorderBrush;
         }
         else
         {
@@ -1502,8 +1548,8 @@ public partial class CalendarFlyoutWindow : Window
             Height = 18,
             CornerRadius = new CornerRadius(9),
             BorderThickness = new Thickness(1.5),
-            Background = done ? new SolidColorBrush(Color.FromRgb(251, 191, 36)) : Brushes.Transparent,
-            BorderBrush = new SolidColorBrush(Color.FromRgb(251, 191, 36))
+            Background = done ? AmberSolidBrush : Brushes.Transparent,
+            BorderBrush = AmberSolidBrush
         };
         if (done)
         {
@@ -1514,7 +1560,7 @@ public partial class CalendarFlyoutWindow : Window
                 FontWeight = FontWeights.Bold,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = new SolidColorBrush(Color.FromRgb(24, 18, 8))
+                Foreground = AmberDarkTextBrush
             };
         }
         checkBtn.Template = new ControlTemplate(typeof(Button))
@@ -1614,7 +1660,7 @@ public partial class CalendarFlyoutWindow : Window
                 Stretch = Stretch.Uniform,
                 StrokeThickness = 1.7,
                 StrokeStartLineCap = PenLineCap.Round,
-                Data = Geometry.Parse("M1,1 L8,8 M8,1 L1,8")
+                Data = DeleteCrossGeometry
             }
         };
         ((Path)delBtn.Content).SetResourceReference(Shape.StrokeProperty, "TextMutedBrush");
@@ -1675,14 +1721,14 @@ public partial class CalendarFlyoutWindow : Window
             CornerRadius = new CornerRadius(5),
             Padding = new Thickness(6, 1.5, 6, 1.5),
             Margin = new Thickness(0, 0, 4, 2),
-            Background = new SolidColorBrush(Color.FromArgb(40, 251, 191, 36))
+            Background = AmberPillBgBrush
         };
         b.Child = new TextBlock
         {
             Text = text,
             FontSize = 11,
             FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Color.FromRgb(251, 191, 36))
+            Foreground = AmberSolidBrush
         };
         return b;
     }

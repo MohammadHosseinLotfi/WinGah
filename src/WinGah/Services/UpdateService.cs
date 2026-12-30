@@ -31,7 +31,7 @@ public sealed record UpdateApplyResult(
     bool StartedRestart,
     string Message);
 
-public sealed class UpdateService
+public sealed class UpdateService : IDisposable
 {
     private const string LatestReleaseApiUrl = "https://api.github.com/repos/MohammadHosseinLotfi/WinGah/releases/latest";
     private const string FallbackReleasesPage = "https://github.com/MohammadHosseinLotfi/WinGah/releases/latest";
@@ -54,7 +54,7 @@ public sealed class UpdateService
         [JsonPropertyName("size")] public long Size { get; set; }
     }
 
-    private readonly HttpClient _http;
+    private HttpClient? _http;
 
     public Version CurrentVersion { get; }
     public UpdateReleaseInfo? AvailableUpdate { get; private set; }
@@ -66,10 +66,22 @@ public sealed class UpdateService
     {
         Version raw = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 1, 0);
         CurrentVersion = new Version(raw.Major, raw.Minor, Math.Max(0, raw.Build));
+    }
 
-        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd($"WinGah/{CurrentVersionDisplay}");
-        _http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+    private HttpClient GetOrCreateHttpClient()
+    {
+        if (_http is not null) return _http;
+        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"WinGah/{CurrentVersionDisplay}");
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+        _http = client;
+        return client;
+    }
+
+    public void Dispose()
+    {
+        _http?.Dispose();
+        _http = null;
     }
 
     public static bool TryParseTagVersion(string tagName, out Version version)
@@ -156,7 +168,7 @@ public sealed class UpdateService
         IsBusy = true;
         try
         {
-            using var resp = await _http.GetAsync(LatestReleaseApiUrl, ct);
+            using var resp = await GetOrCreateHttpClient().GetAsync(LatestReleaseApiUrl, ct);
             if (!resp.IsSuccessStatusCode)
             {
                 string err = (int)resp.StatusCode == 404

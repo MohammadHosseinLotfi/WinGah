@@ -18,19 +18,25 @@
         UseLayoutRounding="True"
         SnapsToDevicePixels="True">
 
-    <Border Margin="12"
-            CornerRadius="16"
-            BorderThickness="1"
-            BorderBrush="{DynamicResource CardBorderBrush}"
-            Background="{DynamicResource WindowBgBrush}">
-        <Border.RenderTransform>
+    <Grid x:Name="CardBorder" Margin="12">
+        <Grid.RenderTransform>
             <TranslateTransform x:Name="ToastSlide" Y="0"/>
-        </Border.RenderTransform>
-        <Border.Effect>
-            <DropShadowEffect BlurRadius="26" ShadowDepth="6" Direction="270" Opacity="0.48" Color="#000000"/>
-        </Border.Effect>
+        </Grid.RenderTransform>
 
-        <Grid x:Name="ToastClipGrid" SizeChanged="OnClipSizeChanged">
+        <Border x:Name="CardShadowBorder"
+                CornerRadius="16"
+                Background="{DynamicResource WindowBgBrush}"
+                IsHitTestVisible="False">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="26" ShadowDepth="6" Direction="270" Opacity="0.48" Color="#000000" RenderingBias="Performance"/>
+            </Border.Effect>
+        </Border>
+
+        <Border CornerRadius="16"
+                BorderThickness="1"
+                BorderBrush="{DynamicResource CardBorderBrush}"
+                Background="Transparent">
+            <Grid x:Name="ToastClipGrid" SizeChanged="OnClipSizeChanged">
             <!-- Soft ambient accent glow -->
             <Ellipse Width="170" Height="170"
                      HorizontalAlignment="Left" VerticalAlignment="Top"
@@ -175,6 +181,7 @@
                             Click="OnLaterClicked"/>
                 </Grid>
             </StackPanel>
-        </Grid>
-    </Border>
+            </Grid>
+        </Border>
+    </Grid>
 </Window>

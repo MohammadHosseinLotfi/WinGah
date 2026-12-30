@@ -37,10 +37,11 @@ public partial class App : Application
     private bool _isReminderToastShowing;
 
     private TaskbarClockWindow _taskbarWindow = null!;
-    private CalendarFlyoutWindow _flyoutWindow = null!;
-    private TrayMenuWindow _trayMenu = null!;
-    private ReminderToastWindow _reminderToast = null!;
-    private UpdateToastWindow _updateToast = null!;
+    private CalendarFlyoutWindow? _flyoutWindow;
+    private TrayMenuWindow? _trayMenu;
+    private ReminderToastWindow? _reminderToast;
+    private UpdateToastWindow? _updateToast;
+    private UpdateReleaseInfo? _pendingUpdateRelease;
 
     private DispatcherTimer _tickTimer = null!;
     private DispatcherTimer _updateCheckTimer = null!;
@@ -55,6 +56,24 @@ public partial class App : Application
     private int _lastSeasonMonth = -1;
     private TaskbarPlacement _lastPlacement;
     private double _lastFullHorizontalWidthDip = 88;
+
+    // Zero-allocation idle tick caches (avoid rebuilding unchanged date/tooltip strings every 1s)
+    private DateOnly _cachedTickDate;
+    private ShamsiDate _cachedTickShamsi;
+    private string _cachedLongDate = "";
+    private TaskbarDateFormat _cachedDateFormat = (TaskbarDateFormat)(-1);
+    private string _cachedTaskbarDateText = "";
+    private string _cachedCompactDateText = "";
+    private int _cachedTipHour = -1;
+    private int _cachedTipMinute = -1;
+    private string _cachedTooltip = "";
+    private int _cachedClockHour = -1;
+    private int _cachedClockMinute = -1;
+    private int _cachedClockSecond = -1;
+    private bool _cachedClockShowSeconds;
+    private bool _cachedClockCompact;
+    private DateOnly _cachedClockDate;
+    private TaskbarDateFormat _cachedClockDateFormat = (TaskbarDateFormat)(-1);
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -113,26 +132,12 @@ public partial class App : Application
         }
         _hotkey.HotkeyPressed += () => Dispatcher.Invoke(() => ToggleFlyout(0));
 
-        // Create windows
+        // Create ONLY the lightweight taskbar clock at boot; all secondary windows
+        // (Flyout, TrayMenu, ReminderToast, UpdateToast) are lazily constructed on first use
+        // to minimize startup time and idle RAM on low-end PCs.
         _taskbarWindow = new TaskbarClockWindow();
-        _flyoutWindow = new CalendarFlyoutWindow(_clock, _calendar, _events, _notes, _settings, _themes, _hotkey, _updates, _search, _quietMode, _prayers);
-        _trayMenu = new TrayMenuWindow();
-        _reminderToast = new ReminderToastWindow();
-        _updateToast = new UpdateToastWindow();
 
-        _reminderToast.CompletedRequested += (note, date) => _notes.SetCompleted(note.Id, date, true);
-        _reminderToast.SnoozeRequested += note => _notes.Snooze(note.Id, _clock.GetIranNow(), 10);
-        _reminderToast.Dismissed += OnReminderToastDismissed;
-
-        _updateToast.InstallRequested += HandleInstallUpdateAsync;
-        _updateToast.LaterRequested += tag =>
-        {
-            _settings.Current.DismissedUpdateVersion = tag;
-            _settings.Save();
-        };
-        _flyoutWindow.UpdateInstallRequested += HandleInstallUpdateAsync;
-
-        // Wire interactions
+        // Wire taskbar & tray interactions
         _taskbarWindow.Clicked += () => ToggleFlyout(0);
         _taskbarWindow.RightClicked += OpenTrayMenuAt;
         _taskbarWindow.SizeChanged += (_, _) => SyncTaskbarWidgetPlacement();
@@ -156,37 +161,6 @@ public partial class App : Application
             SyncTaskbarWidgetPlacement();
         });
         _taskbarPos.ObstaclesChanged += () => Dispatcher.BeginInvoke(SyncTaskbarWidgetPlacement);
-
-        _flyoutWindow.SettingsChanged += OnAppSettingsChanged;
-        _flyoutWindow.ExitRequested += ShutdownApp;
-        _flyoutWindow.FlyoutVisibilityChanged += isOpen => _taskbarWindow.SetFlyoutOpenState(isOpen);
-
-        _trayMenu.OpenCalendarRequested += () => OpenFlyoutTab(0);
-        _trayMenu.OpenSettingsRequested += () => OpenFlyoutTab(3);
-        _trayMenu.CopyNumericRequested += CopyTodayNumeric;
-        _trayMenu.CopyLongRequested += CopyTodayShort;
-        _trayMenu.ToggleDndRequested += () =>
-        {
-            QuietModeState q = _quietMode.Evaluate(_settings.Current, DateTime.UtcNow, _clock.GetIranNow(), out _);
-            if (_settings.Current.DndEnabled || q.Reason is QuietModeReason.Manual or QuietModeReason.ManualTimed)
-                QuietModeService.Disable(_settings.Current);
-            else
-                QuietModeService.EnableIndefinite(_settings.Current);
-            _settings.Save();
-            _flyoutWindow.RefreshDndVisuals();
-        };
-        _trayMenu.ToggleTaskbarWidgetRequested += () =>
-        {
-            _settings.Current.ShowTaskbarWidget = !_settings.Current.ShowTaskbarWidget;
-            _settings.Save();
-            OnAppSettingsChanged();
-        };
-        _trayMenu.ToggleStartupRequested += () =>
-        {
-            _settings.SetStartWithWindows(!_settings.Current.StartWithWindows);
-            _flyoutWindow.SyncSettingsControls();
-        };
-        _trayMenu.ExitRequested += ShutdownApp;
 
         SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
@@ -220,17 +194,104 @@ public partial class App : Application
         _updateCheckTimer.Start();
     }
 
+    private CalendarFlyoutWindow EnsureFlyoutWindow()
+    {
+        if (_flyoutWindow is not null)
+            return _flyoutWindow;
+
+        var flyout = new CalendarFlyoutWindow(_clock, _calendar, _events, _notes, _settings, _themes, _hotkey, _updates, _search, _quietMode, _prayers);
+        flyout.UpdateInstallRequested += HandleInstallUpdateAsync;
+        flyout.SettingsChanged += OnAppSettingsChanged;
+        flyout.ExitRequested += ShutdownApp;
+        flyout.FlyoutVisibilityChanged += isOpen => _taskbarWindow.SetFlyoutOpenState(isOpen);
+
+        if (_pendingUpdateRelease is not null)
+            flyout.NotifyUpdateAvailable(_pendingUpdateRelease);
+
+        _flyoutWindow = flyout;
+        return flyout;
+    }
+
+    private TrayMenuWindow EnsureTrayMenu()
+    {
+        if (_trayMenu is not null)
+            return _trayMenu;
+
+        var menu = new TrayMenuWindow();
+        menu.OpenCalendarRequested += () => OpenFlyoutTab(0);
+        menu.OpenSettingsRequested += () => OpenFlyoutTab(3);
+        menu.CopyNumericRequested += CopyTodayNumeric;
+        menu.CopyLongRequested += CopyTodayShort;
+        menu.ToggleDndRequested += () =>
+        {
+            QuietModeState q = _quietMode.Evaluate(_settings.Current, DateTime.UtcNow, _clock.GetIranNow(), out _);
+            if (_settings.Current.DndEnabled || q.Reason is QuietModeReason.Manual or QuietModeReason.ManualTimed)
+                QuietModeService.Disable(_settings.Current);
+            else
+                QuietModeService.EnableIndefinite(_settings.Current);
+            _settings.Save();
+            _flyoutWindow?.RefreshDndVisuals();
+        };
+        menu.ToggleTaskbarWidgetRequested += () =>
+        {
+            _settings.Current.ShowTaskbarWidget = !_settings.Current.ShowTaskbarWidget;
+            _settings.Save();
+            OnAppSettingsChanged();
+        };
+        menu.ToggleStartupRequested += () =>
+        {
+            _settings.SetStartWithWindows(!_settings.Current.StartWithWindows);
+            _flyoutWindow?.SyncSettingsControls();
+        };
+        menu.ExitRequested += ShutdownApp;
+
+        _trayMenu = menu;
+        return menu;
+    }
+
+    private ReminderToastWindow EnsureReminderToast()
+    {
+        if (_reminderToast is not null)
+            return _reminderToast;
+
+        var toast = new ReminderToastWindow();
+        toast.CompletedRequested += (note, date) => _notes.SetCompleted(note.Id, date, true);
+        toast.SnoozeRequested += note => _notes.Snooze(note.Id, _clock.GetIranNow(), 10);
+        toast.Dismissed += OnReminderToastDismissed;
+
+        _reminderToast = toast;
+        return toast;
+    }
+
+    private UpdateToastWindow EnsureUpdateToast()
+    {
+        if (_updateToast is not null)
+            return _updateToast;
+
+        var toast = new UpdateToastWindow();
+        toast.InstallRequested += HandleInstallUpdateAsync;
+        toast.LaterRequested += tag =>
+        {
+            _settings.Current.DismissedUpdateVersion = tag;
+            _settings.Save();
+        };
+
+        _updateToast = toast;
+        return toast;
+    }
+
     private async Task RunBackgroundUpdateCheckAsync()
     {
         UpdateCheckResult res = await _updates.CheckForUpdateAsync();
         if (!res.UpdateAvailable || res.Release is null) return;
 
-        _flyoutWindow.NotifyUpdateAvailable(res.Release);
+        _pendingUpdateRelease = res.Release;
+        _flyoutWindow?.NotifyUpdateAvailable(res.Release);
 
         // Don't re-pop toast if user already clicked "Later" for this exact tag
         if (!string.Equals(_settings.Current.DismissedUpdateVersion, res.Release.TagName, StringComparison.OrdinalIgnoreCase))
         {
-            _updateToast.ShowUpdate(res.Release);
+            EnsureUpdateToast().ShowUpdate(res.Release);
         }
     }
 
@@ -284,6 +345,11 @@ public partial class App : Application
             if (idObject != NativeMethods.OBJID_WINDOW) return;
             if (hwnd != _lastPlacement.TaskbarHwnd && hwnd != _lastPlacement.TrayNotifyHwnd)
                 return;
+            _taskbarPos.NotifyShellActivity();
+        }
+        else if (eventType == NativeMethods.EVENT_SYSTEM_FOREGROUND)
+        {
+            _taskbarPos.NotifyShellActivity();
         }
 
         if (_zOrderSyncQueued) return;
@@ -318,25 +384,45 @@ public partial class App : Application
         });
     }
 
+    private (ShamsiDate Shamsi, string Tooltip) GetCachedTickDisplay(DateTime iranNow, DateOnly iranToday)
+    {
+        if (iranToday != _cachedTickDate)
+        {
+            _cachedTickDate = iranToday;
+            _cachedTickShamsi = _calendar.ToShamsi(iranToday);
+            _cachedLongDate = _calendar.FormatShamsiLong(iranToday, _cachedTickShamsi);
+            _cachedCompactDateText = PersianCalendarEngine.ToPersianDigits($"{_cachedTickShamsi.Month:00}/{_cachedTickShamsi.Day:00}");
+            _cachedDateFormat = (TaskbarDateFormat)(-1);
+            _cachedTipMinute = -1;
+        }
+
+        if (iranNow.Hour != _cachedTipHour || iranNow.Minute != _cachedTipMinute || string.IsNullOrEmpty(_cachedTooltip))
+        {
+            _cachedTipHour = iranNow.Hour;
+            _cachedTipMinute = iranNow.Minute;
+            string tipTime = PersianCalendarEngine.ToPersianDigits($"{iranNow.Hour:00}:{iranNow.Minute:00}");
+            _cachedTooltip = $"وین‌گاه — {_cachedLongDate}\nتهران: {tipTime}";
+        }
+
+        return (_cachedTickShamsi, _cachedTooltip);
+    }
+
     private void RefreshTick()
     {
         DateTime iranNow = _clock.GetIranNow();
         DateOnly iranToday = DateOnly.FromDateTime(iranNow);
-        ShamsiDate s = _calendar.ToShamsi(iranToday);
+        (ShamsiDate s, string tooltip) = GetCachedTickDisplay(iranNow, iranToday);
 
         // If month rolled over in AutoSeason mode, update seasonal theme automatically!
         if (s.Month != _lastSeasonMonth)
         {
             _lastSeasonMonth = s.Month;
             _themes.ApplyTheme(_settings.Current, s.Month);
-            _flyoutWindow.ApplySeasonalEffectConfig();
+            _flyoutWindow?.ApplySeasonalEffectConfig();
             _taskbarWindow.ApplyTaskbarAppearance(_lastTaskbarLightTheme, _themes.ActivePalette.Accent);
         }
 
-        // Update System Tray icon + tooltip
-        string longDate = _calendar.FormatShamsiLong(iranToday, s);
-        string tipTime = PersianCalendarEngine.ToPersianDigits($"{iranNow.Hour:00}:{iranNow.Minute:00}");
-        string tooltip = $"وین‌گاه — {longDate}\nتهران: {tipTime}";
+        // Update System Tray icon + tooltip (internal diff check skips Shell_NotifyIcon when unchanged)
         _tray.Update(s.Day, _themes.ActivePalette.Accent, tooltip);
 
         // Update text before first Show() (density transitions also re-sync inside SyncTaskbarWidgetPlacement)
@@ -346,8 +432,8 @@ public partial class App : Application
         }
         SyncTaskbarWidgetPlacement();
 
-        // Update live flyout clock ONLY when flyout is open (saves CPU when closed)
-        if (_flyoutWindow.IsOpenVisible)
+        // Update live flyout clock ONLY when flyout has been created and is open (saves CPU when closed)
+        if (_flyoutWindow is { IsOpenVisible: true })
         {
             _flyoutWindow.RefreshLiveClock();
         }
@@ -384,20 +470,58 @@ public partial class App : Application
 
     private void UpdateTaskbarClockText(DateTime iranNow, DateOnly iranToday, ShamsiDate s, string tooltip, bool compactText)
     {
-        string timeText;
+        bool showSeconds = !compactText && _settings.Current.ShowSecondsOnTaskbar;
+        TaskbarDateFormat format = _settings.Current.TaskbarDateFormat;
+
+        // Zero-allocation fast path when seconds are hidden and minute/date/layout have not changed
+        if (!showSeconds &&
+            _cachedClockHour == iranNow.Hour &&
+            _cachedClockMinute == iranNow.Minute &&
+            _cachedClockDate == iranToday &&
+            _cachedClockCompact == compactText &&
+            _cachedClockShowSeconds == showSeconds &&
+            _cachedClockDateFormat == format)
+        {
+            return;
+        }
+
+        if (showSeconds &&
+            _cachedClockHour == iranNow.Hour &&
+            _cachedClockMinute == iranNow.Minute &&
+            _cachedClockSecond == iranNow.Second &&
+            _cachedClockDate == iranToday &&
+            _cachedClockCompact == compactText &&
+            _cachedClockShowSeconds == showSeconds &&
+            _cachedClockDateFormat == format)
+        {
+            return;
+        }
+
+        _cachedClockHour = iranNow.Hour;
+        _cachedClockMinute = iranNow.Minute;
+        _cachedClockSecond = iranNow.Second;
+        _cachedClockDate = iranToday;
+        _cachedClockCompact = compactText;
+        _cachedClockShowSeconds = showSeconds;
+        _cachedClockDateFormat = format;
+
+        string timeText = showSeconds
+            ? PersianCalendarEngine.ToPersianDigits($"{iranNow.Hour:00}:{iranNow.Minute:00}:{iranNow.Second:00}")
+            : PersianCalendarEngine.ToPersianDigits($"{iranNow.Hour:00}:{iranNow.Minute:00}");
+
         string dateText;
         if (compactText)
         {
-            // Match Windows compact clock density (HH:mm + MM/dd) for narrow vertical bars & high-DPI tight gaps
-            timeText = PersianCalendarEngine.ToPersianDigits($"{iranNow.Hour:00}:{iranNow.Minute:00}");
-            dateText = PersianCalendarEngine.ToPersianDigits($"{s.Month:00}/{s.Day:00}");
+            dateText = _cachedCompactDateText;
         }
         else
         {
-            timeText = _settings.Current.ShowSecondsOnTaskbar
-                ? PersianCalendarEngine.ToPersianDigits($"{iranNow.Hour:00}:{iranNow.Minute:00}:{iranNow.Second:00}")
-                : PersianCalendarEngine.ToPersianDigits($"{iranNow.Hour:00}:{iranNow.Minute:00}");
-            dateText = _calendar.FormatTaskbarDate(iranToday, s, _settings.Current.TaskbarDateFormat);
+            if (_cachedDateFormat != format || string.IsNullOrEmpty(_cachedTaskbarDateText))
+            {
+                _cachedDateFormat = format;
+                _cachedTaskbarDateText = _calendar.FormatTaskbarDate(iranToday, s, format);
+            }
+            dateText = _cachedTaskbarDateText;
         }
 
         _taskbarWindow.UpdateClock(timeText, dateText, tooltip);
@@ -422,7 +546,7 @@ public partial class App : Application
             _lastFullHorizontalWidthDip,
             _settings.Current.TaskbarHorizontalOffset,
             _taskbarWindow.Handle,
-            _flyoutWindow.Handle);
+            _flyoutWindow?.Handle ?? IntPtr.Zero);
         bool compactTextChanged = placement.IsCompactText != _lastPlacement.IsCompactText;
         _lastPlacement = placement;
 
@@ -433,8 +557,7 @@ public partial class App : Application
             {
                 DateTime iranNow = _clock.GetIranNow();
                 DateOnly iranToday = DateOnly.FromDateTime(iranNow);
-                ShamsiDate s = _calendar.ToShamsi(iranToday);
-                string tooltip = $"وین‌گاه — {_calendar.FormatShamsiLong(iranToday, s)}\nتهران: {PersianCalendarEngine.ToPersianDigits($"{iranNow.Hour:00}:{iranNow.Minute:00}")}";
+                (ShamsiDate s, string tooltip) = GetCachedTickDisplay(iranNow, iranToday);
                 UpdateTaskbarClockText(iranNow, iranToday, s, tooltip, placement.IsCompactText);
             }
 
@@ -457,12 +580,12 @@ public partial class App : Application
 
     private void ToggleFlyout(int tab)
     {
-        if (_flyoutWindow.IsOpenVisible)
+        if (_flyoutWindow is { IsOpenVisible: true })
         {
             _flyoutWindow.CloseFlyout();
             return;
         }
-        if (_flyoutWindow.WasJustClosed)
+        if (_flyoutWindow is { WasJustClosed: true })
             return;
 
         OpenFlyoutTab(tab);
@@ -470,13 +593,14 @@ public partial class App : Application
 
     private void OpenFlyoutTab(int tab)
     {
+        CalendarFlyoutWindow flyout = EnsureFlyoutWindow();
         TaskbarPlacement placement = _taskbarPos.ComputePlacement(
             94,
             _settings.Current.TaskbarHorizontalOffset,
             _taskbarWindow.Handle,
-            _flyoutWindow.Handle);
+            flyout.Handle);
         _lastPlacement = placement;
-        _flyoutWindow.OpenFlyout(placement, tab);
+        flyout.OpenFlyout(placement, tab);
     }
 
     private void OpenTrayMenuAt(int screenX, int screenY)
@@ -493,7 +617,7 @@ public partial class App : Application
         bool isManualDnd = q.Reason is QuietModeReason.Manual or QuietModeReason.ManualTimed;
         string dndHint = q.IsActive && q.Reason != QuietModeReason.Manual ? q.Label : "";
 
-        _trayMenu.ShowAtScreenPoint(
+        EnsureTrayMenu().ShowAtScreenPoint(
             screenX,
             screenY,
             _calendar.FormatShamsiLong(today, s),
@@ -536,7 +660,7 @@ public partial class App : Application
                 continue;
 
             _isReminderToastShowing = true;
-            _reminderToast.ShowReminder(note, date, _calendar, _settings.Current.EnableReminderSound);
+            EnsureReminderToast().ShowReminder(note, date, _calendar, _settings.Current.EnableReminderSound);
             return;
         }
 
@@ -544,7 +668,7 @@ public partial class App : Application
         {
             var (adhan, date) = _pendingAdhanToasts.Dequeue();
             _isReminderToastShowing = true;
-            _reminderToast.ShowAdhan(adhan, date, _calendar, _settings.Current.EnableAdhanSound);
+            EnsureReminderToast().ShowAdhan(adhan, date, _calendar, _settings.Current.EnableAdhanSound);
         }
     }
 
@@ -578,7 +702,7 @@ public partial class App : Application
     {
         ShamsiDate s = _calendar.ToShamsi(_clock.GetIranToday());
         _themes.ApplyTheme(_settings.Current, s.Month);
-        _flyoutWindow.ApplySeasonalEffectConfig();
+        _flyoutWindow?.ApplySeasonalEffectConfig();
         _taskbarWindow.ApplyTaskbarAppearance(_lastTaskbarLightTheme, _themes.ActivePalette.Accent);
         RefreshTick();
     }
@@ -635,6 +759,7 @@ public partial class App : Application
 
         _tray?.Dispose();
         _hotkey?.Dispose();
+        _updates?.Dispose();
 
         if (_singleInstanceMutex is not null)
         {

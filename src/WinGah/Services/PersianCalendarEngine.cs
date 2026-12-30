@@ -11,8 +11,10 @@ public sealed class PersianCalendarEngine
     private readonly PersianCalendar _persian = new();
     private readonly UmAlQuraCalendar _umAlQura = new();
 
+    private readonly object _hijriLoadLock = new();
     private readonly List<HijriMonthEntry> _iranHijriTable = [];
     private readonly Dictionary<(int Year, int Month), int> _hijriLookup = [];
+    private volatile bool _hijriTableLoaded;
 
     private readonly record struct HijriMonthEntry(int Year, int Month, DateOnly StartDate);
 
@@ -56,7 +58,18 @@ public sealed class PersianCalendarEngine
 
     public PersianCalendarEngine()
     {
-        LoadIranHijriTable();
+        // Hijri table (qamari_iran.txt) is loaded lazily on first Hijri query to keep boot RAM minimal.
+    }
+
+    private void EnsureIranHijriTableLoaded()
+    {
+        if (_hijriTableLoaded) return;
+        lock (_hijriLoadLock)
+        {
+            if (_hijriTableLoaded) return;
+            LoadIranHijriTable();
+            _hijriTableLoaded = true;
+        }
     }
 
     private void LoadIranHijriTable()
@@ -219,6 +232,7 @@ public sealed class PersianCalendarEngine
 
     public HijriDate ToHijri(DateOnly gregorian, int dayOffset = 0)
     {
+        EnsureIranHijriTableLoaded();
         DateOnly adjusted = gregorian.AddDays(dayOffset);
 
         if (_iranHijriTable.Count >= 2)
@@ -265,6 +279,7 @@ public sealed class PersianCalendarEngine
 
     public int GetDaysInHijriMonth(int year, int month)
     {
+        EnsureIranHijriTableLoaded();
         if (_hijriLookup.TryGetValue((year, month), out int idx) && idx + 1 < _iranHijriTable.Count)
         {
             int diff = _iranHijriTable[idx + 1].StartDate.DayNumber - _iranHijriTable[idx].StartDate.DayNumber;
@@ -283,6 +298,7 @@ public sealed class PersianCalendarEngine
 
     public bool TryFromHijri(int year, int month, int day, int dayOffset, out DateOnly result)
     {
+        EnsureIranHijriTableLoaded();
         result = default;
         if (year is < 1 or > 2000 || month is < 1 or > 12 || day is < 1 or > 30) return false;
 

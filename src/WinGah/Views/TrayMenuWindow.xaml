@@ -44,18 +44,23 @@
         </Style>
     </Window.Resources>
 
-    <Border Margin="10"
-            CornerRadius="12"
-            BorderThickness="1"
-            BorderBrush="{DynamicResource CardBorderBrush}"
-            Background="{DynamicResource WindowBgBrush}"
-            MinWidth="215"
-            Padding="6">
-        <Border.Effect>
-            <DropShadowEffect BlurRadius="22" ShadowDepth="4" Opacity="0.38" Color="#000000"/>
-        </Border.Effect>
+    <Grid Margin="10" MinWidth="215">
+        <Border x:Name="MenuCardShadowBorder"
+                CornerRadius="12"
+                Background="{DynamicResource WindowBgBrush}"
+                IsHitTestVisible="False">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="22" ShadowDepth="4" Opacity="0.38" Color="#000000" RenderingBias="Performance"/>
+            </Border.Effect>
+        </Border>
 
-        <StackPanel>
+        <Border x:Name="MenuCardBorder"
+                CornerRadius="12"
+                BorderThickness="1"
+                BorderBrush="{DynamicResource CardBorderBrush}"
+                Background="Transparent"
+                Padding="6">
+            <StackPanel>
             <!-- Header summary -->
             <Border Padding="10,7,10,8" Margin="0,0,0,4" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource SubtleBorderBrush}">
                 <StackPanel>
@@ -166,6 +171,7 @@
             <Button Style="{StaticResource MenuItemBtn}" Click="OnExit">
                 <TextBlock Text="خروج از وین‌گاه" Foreground="{DynamicResource HolidayTextBrush}"/>
             </Button>
-        </StackPanel>
-    </Border>
+            </StackPanel>
+        </Border>
+    </Grid>
 </Window>

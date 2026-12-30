@@ -17,6 +17,7 @@ public partial class UpdateToastWindow : Window
     public UpdateToastWindow()
     {
         InitializeComponent();
+        GraphicsPerformanceService.ConfigureCardShadow(CardShadowBorder);
         SourceInitialized += (_, _) =>
         {
             IntPtr hwnd = new WindowInteropHelper(this).Handle;
@@ -30,7 +31,7 @@ public partial class UpdateToastWindow : Window
 
     private void OnClipSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        ToastClipGrid.Clip = new RectangleGeometry(new Rect(0, 0, e.NewSize.Width, e.NewSize.Height), 15, 15);
+        ToastClipGrid.Clip = GraphicsPerformanceService.CreateFrozenRoundedClip(e.NewSize.Width, e.NewSize.Height, 15);
     }
 
     public void ShowUpdate(UpdateReleaseInfo release)
@@ -63,7 +64,9 @@ public partial class UpdateToastWindow : Window
         InstallBtn.Content = string.IsNullOrWhiteSpace(release.AssetDownloadUrl) ? "مشاهده ریلیز" : "آپدیت خودکار";
         ProgressFillBar.Width = 0;
 
-        Opacity = 0;
+        bool animate = GraphicsPerformanceService.ShouldAnimateWindows;
+        Opacity = animate ? 0 : 1;
+        ToastSlide.Y = 0;
         Show();
         UpdateLayout();
 
@@ -71,13 +74,16 @@ public partial class UpdateToastWindow : Window
         Left = Math.Max(8, work.Right - ActualWidth - 4);
         Top = Math.Max(8, work.Bottom - ActualHeight - 4);
 
-        var slide = new DoubleAnimation(28, 0, TimeSpan.FromMilliseconds(260))
+        if (animate)
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200));
-        ToastSlide.BeginAnimation(TranslateTransform.YProperty, slide);
-        BeginAnimation(OpacityProperty, fade);
+            var slide = new DoubleAnimation(28, 0, TimeSpan.FromMilliseconds(260))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200));
+            ToastSlide.BeginAnimation(TranslateTransform.YProperty, slide);
+            BeginAnimation(OpacityProperty, fade);
+        }
     }
 
     private async void OnUpdateNowClicked(object sender, RoutedEventArgs e)
@@ -127,6 +133,12 @@ public partial class UpdateToastWindow : Window
 
     private void DismissSmooth()
     {
+        if (!GraphicsPerformanceService.ShouldAnimateWindows)
+        {
+            Hide();
+            return;
+        }
+
         var fade = new DoubleAnimation(Opacity, 0, TimeSpan.FromMilliseconds(150));
         fade.Completed += (_, _) => Hide();
         BeginAnimation(OpacityProperty, fade);
