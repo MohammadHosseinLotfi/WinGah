@@ -40,7 +40,9 @@ public partial class CalendarFlyoutWindow : Window
     private bool _suppressInputEvents;
     private bool _isDndBarExpanded;
 
-    private int _activeTab; // 0=Calendar, 1=Converter, 2=AgeDiff, 3=Settings, 4=Notes
+    private int _activeTab; // 0=Calendar, 1=Tools (Converter/Age/Diff), 3=Settings, 4=Notes
+    private int _toolsSubTab; // 0=Converter, 1=Age, 2=Diff
+    private int _settingsSubTab; // 0=Appearance, 1=Calendar & Prayer, 2=Alerts & Quiet, 3=System
     private int _notesFilterMode = 1; // 0=Today, 1=Upcoming, 2=All
     private SearchScope _searchScope = SearchScope.All;
     private DateNoteItem? _editingNote;
@@ -486,27 +488,26 @@ public partial class CalendarFlyoutWindow : Window
         UpdateRecordingVisual();
 
         CalendarViewPanel.Visibility = tab == 0 ? Visibility.Visible : Visibility.Collapsed;
-        ConverterViewPanel.Visibility = tab == 1 ? Visibility.Visible : Visibility.Collapsed;
-        AgeDiffViewPanel.Visibility = tab == 2 ? Visibility.Visible : Visibility.Collapsed;
+        bool isToolsTab = tab is 1 or 2;
+        ToolsViewPanel.Visibility = isToolsTab ? Visibility.Visible : Visibility.Collapsed;
         SettingsViewPanel.Visibility = tab == 3 ? Visibility.Visible : Visibility.Collapsed;
         NotesViewPanel.Visibility = tab == 4 ? Visibility.Visible : Visibility.Collapsed;
 
         NavCalendarBtn.Tag = tab == 0 ? "Active" : null;
-        NavConverterBtn.Tag = tab == 1 ? "Active" : null;
-        NavAgeDiffBtn.Tag = tab == 2 ? "Active" : null;
+        NavToolsBtn.Tag = isToolsTab ? "Active" : null;
         NavSettingsBtn.Tag = tab == 3 ? "Active" : null;
         NavNotesBtn.Tag = tab == 4 ? "Active" : null;
 
-        if (tab != 0 && _isSideOpen)
+        if (tab != 0 && _isSideOpen && !(tab == 4 && _isComposerOpen))
             HideSideCard();
 
-        if (tab == 1) RecalculateConverter();
-        if (tab == 2)
+        if (tab == 1) SwitchToolsSubTab(_toolsSubTab);
+        if (tab == 2) SwitchToolsSubTab(1);
+        if (tab == 3)
         {
-            RecalculateAge();
-            RecalculateDateDiff();
+            SyncSettingsControls();
+            SwitchSettingsSubTab(_settingsSubTab);
         }
-        if (tab == 3) SyncSettingsControls();
         if (tab == 4)
         {
             RefreshDndVisuals();
@@ -514,11 +515,69 @@ public partial class CalendarFlyoutWindow : Window
         }
     }
 
+    private void SwitchToolsSubTab(int subTab)
+    {
+        _toolsSubTab = Math.Clamp(subTab, 0, 2);
+        ToolSubConverterBtn.Tag = _toolsSubTab == 0 ? "Active" : null;
+        ToolSubAgeBtn.Tag = _toolsSubTab == 1 ? "Active" : null;
+        ToolSubDiffBtn.Tag = _toolsSubTab == 2 ? "Active" : null;
+
+        ConverterSubPanel.Visibility = _toolsSubTab == 0 ? Visibility.Visible : Visibility.Collapsed;
+        AgeDiffSubPanel.Visibility = _toolsSubTab != 0 ? Visibility.Visible : Visibility.Collapsed;
+        ToolsBodyScroller.ScrollToTop();
+
+        if (_toolsSubTab == 0)
+        {
+            RecalculateConverter();
+        }
+        else
+        {
+            _ageDiffIsAgeMode = _toolsSubTab == 1;
+            UpdateAgeDiffModeButtons();
+            if (_ageDiffIsAgeMode) RecalculateAge();
+            else RecalculateDateDiff();
+        }
+    }
+
+    private void SwitchSettingsSubTab(int subTab)
+    {
+        _settingsSubTab = Math.Clamp(subTab, 0, 3);
+        SettingsSubAppearanceBtn.Tag = _settingsSubTab == 0 ? "Active" : null;
+        SettingsSubCalendarBtn.Tag = _settingsSubTab == 1 ? "Active" : null;
+        SettingsSubAlertsBtn.Tag = _settingsSubTab == 2 ? "Active" : null;
+        SettingsSubSystemBtn.Tag = _settingsSubTab == 3 ? "Active" : null;
+
+        SettingsAppearancePanel.Visibility = _settingsSubTab == 0 ? Visibility.Visible : Visibility.Collapsed;
+        SettingsCalendarPanel.Visibility = _settingsSubTab == 1 ? Visibility.Visible : Visibility.Collapsed;
+        SettingsAlertsPanel.Visibility = _settingsSubTab == 2 ? Visibility.Visible : Visibility.Collapsed;
+        SettingsSystemPanel.Visibility = _settingsSubTab == 3 ? Visibility.Visible : Visibility.Collapsed;
+        SettingsBodyScroller.ScrollToTop();
+    }
+
     private void OnNavCalendar(object sender, RoutedEventArgs e) => SwitchTab(0);
     private void OnNavNotes(object sender, RoutedEventArgs e) => SwitchTab(4);
-    private void OnNavConverter(object sender, RoutedEventArgs e) => SwitchTab(1);
-    private void OnNavAgeDiff(object sender, RoutedEventArgs e) => SwitchTab(2);
-    private void OnNavSettings(object sender, RoutedEventArgs e) => SwitchTab(3);
+    private void OnNavTools(object sender, RoutedEventArgs e) => SwitchTab(1);
+    private void OnNavThemeSettings(object sender, RoutedEventArgs e)
+    {
+        _settingsSubTab = 0;
+        SwitchTab(3);
+    }
+
+    private void OnNavSettings(object sender, RoutedEventArgs e)
+    {
+        if (_pendingUpdate is not null || _updates.AvailableUpdate is not null)
+            _settingsSubTab = 3;
+        SwitchTab(3);
+    }
+
+    private void OnToolSubConverter(object sender, RoutedEventArgs e) => SwitchToolsSubTab(0);
+    private void OnToolSubAge(object sender, RoutedEventArgs e) => SwitchToolsSubTab(1);
+    private void OnToolSubDiff(object sender, RoutedEventArgs e) => SwitchToolsSubTab(2);
+
+    private void OnSettingsSubAppearance(object sender, RoutedEventArgs e) => SwitchSettingsSubTab(0);
+    private void OnSettingsSubCalendar(object sender, RoutedEventArgs e) => SwitchSettingsSubTab(1);
+    private void OnSettingsSubAlerts(object sender, RoutedEventArgs e) => SwitchSettingsSubTab(2);
+    private void OnSettingsSubSystem(object sender, RoutedEventArgs e) => SwitchSettingsSubTab(3);
 
     // ==================== MONTHLY CALENDAR GRID ====================
 
@@ -577,13 +636,13 @@ public partial class CalendarFlyoutWindow : Window
     {
         var border = new Border
         {
-            CornerRadius = new CornerRadius(12),
-            Width = 42,
-            Height = 42,
+            CornerRadius = new CornerRadius(11),
+            Width = 41,
+            Height = 37,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             Cursor = Cursors.Hand,
-            BorderThickness = new Thickness(1.4),
+            BorderThickness = new Thickness(1.35),
             Tag = cell
         };
 
@@ -623,6 +682,8 @@ public partial class CalendarFlyoutWindow : Window
             Text = cell.PersianDayText,
             FontSize = 15,
             FontWeight = cell.IsToday || cell.IsSelected ? FontWeights.Bold : FontWeights.SemiBold,
+            LineHeight = 18.5,
+            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
             HorizontalAlignment = HorizontalAlignment.Center
         };
 
@@ -643,7 +704,7 @@ public partial class CalendarFlyoutWindow : Window
             {
                 Orientation = Orientation.Horizontal,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 1.5, 0, 0)
+                Margin = new Thickness(0, 2, 0, 0)
             };
 
             if (cell.HasEvents)
@@ -819,7 +880,7 @@ public partial class CalendarFlyoutWindow : Window
                 Style = (Style)FindResource("SoftPillButton"),
                 Content = PersianCalendarEngine.PersianMonths[m],
                 Margin = new Thickness(4),
-                FontSize = 12.5,
+                FontSize = 14,
                 Tag = (_pickerYear == _viewYear && m == _viewMonth) ? "Active" : null
             };
             btn.Click += (_, _) =>
@@ -986,7 +1047,7 @@ public partial class CalendarFlyoutWindow : Window
             var txt = new TextBlock
             {
                 Text = "مناسبت ثبت‌شده‌ای برای این روز وجود ندارد.",
-                FontSize = 11.5,
+                FontSize = 13,
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap
             };
@@ -1030,7 +1091,7 @@ public partial class CalendarFlyoutWindow : Window
             var badgeText = new TextBlock
             {
                 Text = ev.CategoryLabel,
-                FontSize = 9.5,
+                FontSize = 11,
                 FontWeight = FontWeights.SemiBold
             };
 
@@ -1060,7 +1121,7 @@ public partial class CalendarFlyoutWindow : Window
             var title = new TextBlock
             {
                 Text = ev.Title,
-                FontSize = 11.8,
+                FontSize = 13,
                 TextWrapping = TextWrapping.Wrap,
                 LineHeight = 18
             };
@@ -1117,7 +1178,7 @@ public partial class CalendarFlyoutWindow : Window
             {
                 Style = (Style)FindResource("SoftPillButton"),
                 Content = captured,
-                FontSize = 10.2,
+                FontSize = 11,
                 Padding = new Thickness(8, 3, 8, 3),
                 Margin = new Thickness(0, 0, 5, 5)
             };
@@ -1226,7 +1287,7 @@ public partial class CalendarFlyoutWindow : Window
                         ? "هنوز یادداشت یا یادآوری ثبت نشده است."
                         : "موردی برای نمایش وجود ندارد.")
                     : "موردی با این عبارت پیدا نشد. کلمه کوتاه‌تری امتحان کنید یا فیلتر بالا را تغییر دهید.",
-                FontSize = 11.2,
+                FontSize = 13,
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
                 LineHeight = 18
@@ -1292,8 +1353,8 @@ public partial class CalendarFlyoutWindow : Window
         var title = new TextBlock
         {
             Text = item.Title,
-            FontSize = 11.6,
-            FontWeight = item.IsHoliday || item.IsNote ? FontWeights.SemiBold : FontWeights.Medium,
+            FontSize = 13,
+            FontWeight = item.IsHoliday || item.IsNote ? FontWeights.SemiBold : FontWeights.Normal,
             TextWrapping = TextWrapping.Wrap,
             MaxHeight = 36,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -1304,7 +1365,7 @@ public partial class CalendarFlyoutWindow : Window
         var sub = new TextBlock
         {
             Text = item.Subtitle,
-            FontSize = 10.2,
+            FontSize = 11,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Margin = new Thickness(0, 2.5, 0, 0)
         };
@@ -1449,7 +1510,7 @@ public partial class CalendarFlyoutWindow : Window
             checkBorder.Child = new TextBlock
             {
                 Text = "✓",
-                FontSize = 11,
+                FontSize = 12,
                 FontWeight = FontWeights.Bold,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -1474,7 +1535,7 @@ public partial class CalendarFlyoutWindow : Window
         var titleTxt = new TextBlock
         {
             Text = note.Title,
-            FontSize = 12,
+            FontSize = 13,
             FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
             TextDecorations = done ? TextDecorations.Strikethrough : null
@@ -1487,7 +1548,7 @@ public partial class CalendarFlyoutWindow : Window
             var bodyTxt = new TextBlock
             {
                 Text = note.Body,
-                FontSize = 10.8,
+                FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,
                 MaxHeight = 36,
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -1601,7 +1662,7 @@ public partial class CalendarFlyoutWindow : Window
             Margin = new Thickness(0, 0, 4, 2)
         };
         b.SetResourceReference(Border.BackgroundProperty, bgResKey);
-        var tb = new TextBlock { Text = text, FontSize = 9.5, FontWeight = FontWeights.SemiBold };
+        var tb = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.SemiBold };
         tb.SetResourceReference(TextBlock.ForegroundProperty, fgResKey);
         b.Child = tb;
         return b;
@@ -1619,7 +1680,7 @@ public partial class CalendarFlyoutWindow : Window
         b.Child = new TextBlock
         {
             Text = text,
-            FontSize = 9.5,
+            FontSize = 11,
             FontWeight = FontWeights.SemiBold,
             Foreground = new SolidColorBrush(Color.FromRgb(251, 191, 36))
         };
@@ -1840,7 +1901,7 @@ public partial class CalendarFlyoutWindow : Window
                 Text = _notesFilterMode == 0
                     ? "برای امروز یادداشت یا یادآوری ثبت نشده است."
                     : "هنوز یادداشت یا یادآوری ثبت نشده است.",
-                FontSize = 12,
+                FontSize = 13,
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap
             };
@@ -1849,7 +1910,7 @@ public partial class CalendarFlyoutWindow : Window
             var hint = new TextBlock
             {
                 Text = "روی هر روز در تقویم کلیک کنید یا از دکمه بالا یک یادآور جدید بسازید.",
-                FontSize = 10.5,
+                FontSize = 12,
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 6, 0, 0)
@@ -1980,8 +2041,6 @@ public partial class CalendarFlyoutWindow : Window
         QuickDndOnBtn.Tag = _settings.Current.DndEnabled && _settings.Current.DndUntilUtc is null ? "Active" : null;
         QuickDndMorningBtn.Tag = isMorningPreset ? "Active" : null;
         QuickDnd1hBtn.Tag = q.Reason == QuietModeReason.ManualTimed && !isMorningPreset ? "Active" : null;
-        SettingsDndMorningBtn.Tag = isMorningPreset ? "Active" : null;
-        SettingsDnd1hBtn.Tag = q.Reason == QuietModeReason.ManualTimed && !isMorningPreset ? "Active" : null;
         DndManualToggle.IsChecked = _settings.Current.DndEnabled;
     }
 
@@ -2100,7 +2159,7 @@ public partial class CalendarFlyoutWindow : Window
             var lbl = new TextBlock
             {
                 Text = c.Label,
-                FontSize = 9.4,
+                FontSize = 11,
                 HorizontalAlignment = HorizontalAlignment.Center
             };
             lbl.SetResourceReference(TextBlock.ForegroundProperty, isNext ? "AccentBrush" : "TextMutedBrush");
@@ -2108,7 +2167,7 @@ public partial class CalendarFlyoutWindow : Window
             var tm = new TextBlock
             {
                 Text = PrayerTimesService.FormatTimePersian(c.Time),
-                FontSize = 12,
+                FontSize = 13,
                 FontWeight = FontWeights.Bold,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 1.5, 0, 0)
@@ -2203,7 +2262,7 @@ public partial class CalendarFlyoutWindow : Window
             var empty = new TextBlock
             {
                 Text = "شهری پیدا نشد؛ می‌توانید مختصات دلخواه وارد کنید.",
-                FontSize = 10.2,
+                FontSize = 11,
                 TextAlignment = TextAlignment.Center,
                 Margin = new Thickness(4, 10, 4, 10)
             };
@@ -2227,8 +2286,8 @@ public partial class CalendarFlyoutWindow : Window
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var nameTxt = new TextBlock { Text = c.Name, FontSize = 11, FontWeight = FontWeights.SemiBold };
-            var provTxt = new TextBlock { Text = c.Province, FontSize = 9.8, VerticalAlignment = VerticalAlignment.Center };
+            var nameTxt = new TextBlock { Text = c.Name, FontSize = 12, FontWeight = FontWeights.SemiBold };
+            var provTxt = new TextBlock { Text = c.Province, FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
             provTxt.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
 
             Grid.SetColumn(nameTxt, 0);
@@ -2485,27 +2544,11 @@ public partial class CalendarFlyoutWindow : Window
 
     private void UpdateAgeDiffModeButtons()
     {
-        SubModeAgeBtn.Tag = _ageDiffIsAgeMode ? "Active" : null;
-        SubModeDiffBtn.Tag = !_ageDiffIsAgeMode ? "Active" : null;
         AgeCalcPanel.Visibility = _ageDiffIsAgeMode ? Visibility.Visible : Visibility.Collapsed;
         DateDiffPanel.Visibility = !_ageDiffIsAgeMode ? Visibility.Visible : Visibility.Collapsed;
 
         CalcCalShamsiBtn.Tag = _calcInputIsShamsi ? "Active" : null;
         CalcCalGregBtn.Tag = !_calcInputIsShamsi ? "Active" : null;
-    }
-
-    private void OnSubModeAge(object sender, RoutedEventArgs e)
-    {
-        _ageDiffIsAgeMode = true;
-        UpdateAgeDiffModeButtons();
-        RecalculateAge();
-    }
-
-    private void OnSubModeDiff(object sender, RoutedEventArgs e)
-    {
-        _ageDiffIsAgeMode = false;
-        UpdateAgeDiffModeButtons();
-        RecalculateDateDiff();
     }
 
     private void OnCalcCalShamsi(object sender, RoutedEventArgs e)
@@ -2688,6 +2731,11 @@ public partial class CalendarFlyoutWindow : Window
         TaskbarWidgetToggle.IsChecked = s.ShowTaskbarWidget;
         TaskbarSecondsToggle.IsChecked = s.ShowSecondsOnTaskbar;
 
+        DateOnly today = _clock.GetIranToday();
+        ShamsiDate todayShamsi = _calendar.ToShamsi(today);
+        FmtNumericBtn.Content = _calendar.FormatTaskbarDate(today, todayShamsi, TaskbarDateFormat.NumericSlash);
+        FmtShortBtn.Content = _calendar.FormatTaskbarDate(today, todayShamsi, TaskbarDateFormat.ShortPersian);
+        FmtWeekdayBtn.Content = _calendar.FormatTaskbarDate(today, todayShamsi, TaskbarDateFormat.WeekdayAndShort);
         FmtNumericBtn.Tag = s.TaskbarDateFormat == TaskbarDateFormat.NumericSlash ? "Active" : null;
         FmtShortBtn.Tag = s.TaskbarDateFormat == TaskbarDateFormat.ShortPersian ? "Active" : null;
         FmtWeekdayBtn.Tag = s.TaskbarDateFormat == TaskbarDateFormat.WeekdayAndShort ? "Active" : null;
@@ -2706,8 +2754,7 @@ public partial class CalendarFlyoutWindow : Window
         SyncPrayerSettingsControls();
         SyncQuietHoursControls();
 
-        string verShort = $"{_updates.CurrentVersion.Major}.{_updates.CurrentVersion.Minor}";
-        FooterVersionText.Text = $"وین‌گاه {PersianCalendarEngine.ToPersianDigits(verShort)}";
+        FooterVersionText.Text = $"وین‌گاه {PersianCalendarEngine.ToPersianDigits(_updates.CurrentVersionDisplay)}";
         UpdateCurrentVersionText.Text = $"نسخه فعلی: {PersianCalendarEngine.ToPersianDigits(_updates.CurrentVersionDisplay)}";
         RefreshUpdateControls(_updates.AvailableUpdate ?? _pendingUpdate);
 

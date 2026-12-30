@@ -4,6 +4,9 @@
              ShutdownMode="OnExplicitShutdown">
     <Application.Resources>
         <ResourceDictionary>
+            <!-- Embedded official Estedad v8.5 font (SIL OFL-1.1) — works identically with zero system fonts installed -->
+            <FontFamily x:Key="AppFontFamily">pack://application:,,,/WinGah;component/Assets/Fonts/#Estedad</FontFamily>
+
             <!-- Default fallback brushes (dynamically replaced by ThemeService on startup) -->
             <LinearGradientBrush x:Key="WindowBgBrush" StartPoint="0.15,0" EndPoint="0.85,1">
                 <GradientStop Color="#EB151D29" Offset="0"/>

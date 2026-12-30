@@ -9,9 +9,26 @@ namespace WinGah.Views;
 
 public partial class TaskbarClockWindow : Window
 {
+    private const int WM_NCHITTEST = 0x0084;
+    private const int WM_MOUSEACTIVATE = 0x0021;
+    private static readonly IntPtr HTCLIENT = new(1);
+    private static readonly IntPtr MA_NOACTIVATE = new(3);
+
+    // Non-zero 1/255 alpha brushes: visually identical to Transparent on dark/light taskbars,
+    // yet Windows WS_EX_LAYERED hit-testing treats 100% of the pill area (not just glyph strokes!) as clickable.
+    private static readonly SolidColorBrush HitTestDarkIdleBrush = new(Color.FromArgb(1, 0, 0, 0));
+    private static readonly SolidColorBrush HitTestLightIdleBrush = new(Color.FromArgb(1, 255, 255, 255));
+
+    static TaskbarClockWindow()
+    {
+        HitTestDarkIdleBrush.Freeze();
+        HitTestLightIdleBrush.Freeze();
+    }
+
     private bool _isLightTaskbar;
     private bool _isHovered;
     private bool _isFlyoutOpen;
+    private bool _leftButtonPressed;
     private TaskbarClockDensity _currentDensity = TaskbarClockDensity.FullHorizontal;
     private IntPtr _hwnd;
     private IntPtr _ownerTrayHwnd;
@@ -27,6 +44,7 @@ public partial class TaskbarClockWindow : Window
     {
         InitializeComponent();
         SourceInitialized += OnSourceInitialized;
+        LostMouseCapture += (_, _) => _leftButtonPressed = false;
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -39,6 +57,25 @@ public partial class TaskbarClockWindow : Window
         // Prevent Aero Peek / Show Desktop preview from flickering or hiding the clock widget
         int exclude = 1;
         NativeMethods.DwmSetWindowAttribute(_hwnd, NativeMethods.DWMWA_EXCLUDED_FROM_PEEK, ref exclude, sizeof(int));
+
+        // Ensure clicks never trigger focus/activation races and full client rect always receives mouse events
+        if (HwndSource.FromHwnd(_hwnd) is HwndSource source)
+            source.AddHook(WndProc);
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WM_MOUSEACTIVATE)
+        {
+            handled = true;
+            return MA_NOACTIVATE;
+        }
+        if (msg == WM_NCHITTEST)
+        {
+            handled = true;
+            return HTCLIENT;
+        }
+        return IntPtr.Zero;
     }
 
     /// <summary>
@@ -65,10 +102,10 @@ public partial class TaskbarClockWindow : Window
                     SizeToContent = SizeToContent.Manual;
                     PillBorder.MinWidth = 0;
                     PillBorder.Padding = new Thickness(1, 2, 1, 2);
-                    TimeText.FontSize = 11.4;
-                    TimeText.LineHeight = 14.5;
-                    DateText.FontSize = 10.2;
-                    DateText.LineHeight = 13.5;
+                    TimeText.FontSize = 12;
+                    TimeText.LineHeight = 15;
+                    DateText.FontSize = 11;
+                    DateText.LineHeight = 14;
                     DateText.Margin = new Thickness(0, 1, 0, 0);
                 }
                 if (constrainedWidthDip > 0 && Math.Abs(Width - constrainedWidthDip) >= 0.5)
@@ -81,9 +118,9 @@ public partial class TaskbarClockWindow : Window
                     SizeToContent = SizeToContent.Manual;
                     PillBorder.MinWidth = 0;
                     PillBorder.Padding = new Thickness(6, 2, 6, 2);
-                    TimeText.FontSize = 13.0;
-                    TimeText.LineHeight = 16;
-                    DateText.FontSize = 11.5;
+                    TimeText.FontSize = 14;
+                    TimeText.LineHeight = 17;
+                    DateText.FontSize = 12;
                     DateText.LineHeight = 15;
                     DateText.Margin = new Thickness(0, 1, 0, 0);
                 }
@@ -96,10 +133,10 @@ public partial class TaskbarClockWindow : Window
                 {
                     PillBorder.MinWidth = 0;
                     PillBorder.Padding = new Thickness(4, 1.5, 4, 1.5);
-                    TimeText.FontSize = 11.8;
+                    TimeText.FontSize = 12;
                     TimeText.LineHeight = 15;
-                    DateText.FontSize = 10.4;
-                    DateText.LineHeight = 13.5;
+                    DateText.FontSize = 11;
+                    DateText.LineHeight = 14;
                     DateText.Margin = new Thickness(0, 1, 0, 0);
                     Width = double.NaN;
                     SizeToContent = SizeToContent.Width;
@@ -109,11 +146,11 @@ public partial class TaskbarClockWindow : Window
             default: // FullHorizontal
                 if (_currentDensity != density || SizeToContent != SizeToContent.Width)
                 {
-                    PillBorder.MinWidth = 82;
+                    PillBorder.MinWidth = 86;
                     PillBorder.Padding = new Thickness(8, 2, 8, 2);
-                    TimeText.FontSize = 13.2;
-                    TimeText.LineHeight = 16;
-                    DateText.FontSize = 11.8;
+                    TimeText.FontSize = 14;
+                    TimeText.LineHeight = 17;
+                    DateText.FontSize = 12;
                     DateText.LineHeight = 15;
                     DateText.Margin = new Thickness(0, 1, 0, 0);
                     Width = double.NaN;
@@ -195,6 +232,7 @@ public partial class TaskbarClockWindow : Window
     public void ApplyTaskbarAppearance(bool isLightTaskbar, string accentHex)
     {
         _isLightTaskbar = isLightTaskbar;
+        Background = _isLightTaskbar ? HitTestLightIdleBrush : HitTestDarkIdleBrush;
 
         try
         {
@@ -236,7 +274,7 @@ public partial class TaskbarClockWindow : Window
         }
         else
         {
-            PillBorder.Background = Brushes.Transparent;
+            PillBorder.Background = _isLightTaskbar ? HitTestLightIdleBrush : HitTestDarkIdleBrush;
             PillBorder.BorderBrush = Brushes.Transparent;
         }
     }
@@ -253,10 +291,27 @@ public partial class TaskbarClockWindow : Window
         RefreshPillVisual();
     }
 
-    private void OnLeftClick(object sender, MouseButtonEventArgs e)
+    private void OnLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
-        Clicked?.Invoke();
+        _leftButtonPressed = true;
+        CaptureMouse();
+    }
+
+    private void OnLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        bool wasPressed = _leftButtonPressed;
+        _leftButtonPressed = false;
+        if (IsMouseCaptured)
+            ReleaseMouseCapture();
+
+        Point pt = e.GetPosition(this);
+        bool inside = pt.X >= -4 && pt.Y >= -4 && pt.X <= ActualWidth + 4 && pt.Y <= ActualHeight + 4;
+        if (wasPressed && inside)
+        {
+            Clicked?.Invoke();
+        }
     }
 
     private void OnRightClick(object sender, MouseButtonEventArgs e)

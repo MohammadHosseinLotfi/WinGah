@@ -11,6 +11,8 @@ namespace WinGah.Services;
 public sealed class TrayIconService : IDisposable
 {
     private const uint TrayIconId = 1;
+    private static readonly FontFamily EmbeddedEstedadFont =
+        new(new Uri("pack://application:,,,/WinGah;component/Assets/Fonts/"), "./#Estedad");
 
     private readonly HwndSource _hwndSource;
     private readonly uint _taskbarCreatedMsg;
@@ -170,7 +172,7 @@ public sealed class TrayIconService : IDisposable
             string dayText = PersianCalendarEngine.ToPersianDigits(day);
             double fontSize = day >= 10 ? 17.5 : 19.5;
             var typeface = new Typeface(
-                new FontFamily("IRANSansXFaNum, Estedad-FD, Segoe UI, Tahoma"),
+                EmbeddedEstedadFont,
                 FontStyles.Normal,
                 FontWeights.Bold,
                 FontStretches.Normal);
