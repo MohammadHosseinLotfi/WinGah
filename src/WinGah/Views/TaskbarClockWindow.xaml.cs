@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -113,7 +114,11 @@ public partial class TaskbarClockWindow : Window
                 if (_currentDensity != density || SizeToContent != SizeToContent.Manual)
                 {
                     SizeToContent = SizeToContent.Manual;
+                    ContentStack.Orientation = Orientation.Vertical;
+                    InlineSeparator.Visibility = Visibility.Collapsed;
+                    DateText.Visibility = Visibility.Visible;
                     PillBorder.MinWidth = 0;
+                    PillBorder.CornerRadius = new CornerRadius(5);
                     PillBorder.Padding = new Thickness(1, 2, 1, 2);
                     TimeText.FontSize = 12;
                     TimeText.LineHeight = 15;
@@ -129,7 +134,11 @@ public partial class TaskbarClockWindow : Window
                 if (_currentDensity != density || SizeToContent != SizeToContent.Manual)
                 {
                     SizeToContent = SizeToContent.Manual;
+                    ContentStack.Orientation = Orientation.Vertical;
+                    InlineSeparator.Visibility = Visibility.Collapsed;
+                    DateText.Visibility = Visibility.Visible;
                     PillBorder.MinWidth = 0;
+                    PillBorder.CornerRadius = new CornerRadius(6);
                     PillBorder.Padding = new Thickness(6, 2, 6, 2);
                     TimeText.FontSize = 14;
                     TimeText.LineHeight = 17;
@@ -141,25 +150,109 @@ public partial class TaskbarClockWindow : Window
                     Width = constrainedWidthDip;
                 break;
 
-            case TaskbarClockDensity.CompactHorizontal:
+            case TaskbarClockDensity.InlineFullHorizontal:
                 if (_currentDensity != density || SizeToContent != SizeToContent.Width)
                 {
+                    ContentStack.Orientation = Orientation.Horizontal;
+                    InlineSeparator.Margin = new Thickness(6.5, 0, 6.5, 1.5);
+                    InlineSeparator.Visibility = Visibility.Visible;
+                    DateText.Visibility = Visibility.Visible;
                     PillBorder.MinWidth = 0;
-                    PillBorder.Padding = new Thickness(4, 1.5, 4, 1.5);
-                    TimeText.FontSize = 12;
-                    TimeText.LineHeight = 15;
-                    DateText.FontSize = 11;
-                    DateText.LineHeight = 14;
-                    DateText.Margin = new Thickness(0, 1, 0, 0);
+                    PillBorder.CornerRadius = new CornerRadius(5);
+                    PillBorder.Padding = new Thickness(8, 1, 8, 1);
+                    TimeText.FontSize = 13;
+                    TimeText.LineHeight = 16;
+                    DateText.FontSize = 12;
+                    DateText.LineHeight = 15;
+                    DateText.Margin = new Thickness(0);
                     Width = double.NaN;
                     SizeToContent = SizeToContent.Width;
                 }
                 break;
 
-            default: // FullHorizontal
+            case TaskbarClockDensity.InlineCompactHorizontal:
                 if (_currentDensity != density || SizeToContent != SizeToContent.Width)
                 {
+                    ContentStack.Orientation = Orientation.Horizontal;
+                    InlineSeparator.Margin = new Thickness(5, 0, 5, 1.5);
+                    InlineSeparator.Visibility = Visibility.Visible;
+                    DateText.Visibility = Visibility.Visible;
+                    PillBorder.MinWidth = 0;
+                    PillBorder.CornerRadius = new CornerRadius(5);
+                    PillBorder.Padding = new Thickness(6, 1, 6, 1);
+                    TimeText.FontSize = 12.5;
+                    TimeText.LineHeight = 15;
+                    DateText.FontSize = 11.5;
+                    DateText.LineHeight = 14;
+                    DateText.Margin = new Thickness(0);
+                    Width = double.NaN;
+                    SizeToContent = SizeToContent.Width;
+                }
+                break;
+
+            case TaskbarClockDensity.InlineTimeOnlyHorizontal:
+                if (_currentDensity != density || SizeToContent != SizeToContent.Width)
+                {
+                    ContentStack.Orientation = Orientation.Horizontal;
+                    InlineSeparator.Visibility = Visibility.Collapsed;
+                    DateText.Visibility = Visibility.Collapsed;
+                    PillBorder.MinWidth = 0;
+                    PillBorder.CornerRadius = new CornerRadius(5);
+                    PillBorder.Padding = new Thickness(6, 1, 6, 1);
+                    TimeText.FontSize = 13;
+                    TimeText.LineHeight = 16;
+                    DateText.Margin = new Thickness(0);
+                    Width = double.NaN;
+                    SizeToContent = SizeToContent.Width;
+                }
+                break;
+
+            case TaskbarClockDensity.MediumHorizontal:
+                if (_currentDensity != density || SizeToContent != SizeToContent.Width)
+                {
+                    ContentStack.Orientation = Orientation.Vertical;
+                    InlineSeparator.Visibility = Visibility.Collapsed;
+                    DateText.Visibility = Visibility.Visible;
+                    PillBorder.MinWidth = 82;
+                    PillBorder.CornerRadius = new CornerRadius(5);
+                    PillBorder.Padding = new Thickness(8, 1.5, 8, 1.5);
+                    TimeText.FontSize = 13;
+                    TimeText.LineHeight = 15;
+                    DateText.FontSize = 11;
+                    DateText.LineHeight = 13;
+                    DateText.Margin = new Thickness(0, 0.5, 0, 0);
+                    Width = double.NaN;
+                    SizeToContent = SizeToContent.Width;
+                }
+                break;
+
+            case TaskbarClockDensity.CompactHorizontal:
+                if (_currentDensity != density || SizeToContent != SizeToContent.Width)
+                {
+                    ContentStack.Orientation = Orientation.Vertical;
+                    InlineSeparator.Visibility = Visibility.Collapsed;
+                    DateText.Visibility = Visibility.Visible;
+                    PillBorder.MinWidth = 0;
+                    PillBorder.CornerRadius = new CornerRadius(5);
+                    PillBorder.Padding = new Thickness(4, 1, 4, 1);
+                    TimeText.FontSize = 12;
+                    TimeText.LineHeight = 14.5;
+                    DateText.FontSize = 10.5;
+                    DateText.LineHeight = 13;
+                    DateText.Margin = new Thickness(0, 0.5, 0, 0);
+                    Width = double.NaN;
+                    SizeToContent = SizeToContent.Width;
+                }
+                break;
+
+            default: // FullHorizontal (Standard Windows 11 48 DIP taskbar)
+                if (_currentDensity != density || SizeToContent != SizeToContent.Width)
+                {
+                    ContentStack.Orientation = Orientation.Vertical;
+                    InlineSeparator.Visibility = Visibility.Collapsed;
+                    DateText.Visibility = Visibility.Visible;
                     PillBorder.MinWidth = 86;
+                    PillBorder.CornerRadius = new CornerRadius(6);
                     PillBorder.Padding = new Thickness(8, 2, 8, 2);
                     TimeText.FontSize = 14;
                     TimeText.LineHeight = 17;
@@ -262,11 +355,13 @@ public partial class TaskbarClockWindow : Window
         {
             TimeText.Foreground = LightTimeBrush;
             DateText.Foreground = LightDateBrush;
+            InlineSeparator.Background = LightDateBrush;
         }
         else
         {
             TimeText.Foreground = DarkTimeBrush;
             DateText.Foreground = DarkDateBrush;
+            InlineSeparator.Background = DarkDateBrush;
         }
 
         RefreshPillVisual();

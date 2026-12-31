@@ -340,7 +340,7 @@ public sealed class PrayerTimesService
     }
 
     public static string FormatTimePersian(TimeOnly time) =>
-        PersianCalendarEngine.ToPersianDigits($"{time.Hour:00}:{time.Minute:00}");
+        PersianCalendarEngine.FormatClockTime(time.Hour, time.Minute);
 
     public static string GetMethodDisplayName(PrayerCalculationMethod method) => method switch
     {

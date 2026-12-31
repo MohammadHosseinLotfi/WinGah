@@ -88,10 +88,10 @@ public partial class CalendarFlyoutWindow : Window
     private static readonly SolidColorBrush AmberTodayDotBrush = CreateFrozenBrush(Color.FromRgb(254, 240, 138));
     private static readonly SolidColorBrush AmberSolidBrush = CreateFrozenBrush(Color.FromRgb(251, 191, 36));
     private static readonly SolidColorBrush AmberDarkTextBrush = CreateFrozenBrush(Color.FromRgb(24, 18, 8));
-    private static readonly SolidColorBrush AmberSearchCardBgBrush = CreateFrozenBrush(Color.FromArgb(24, 251, 191, 36));
-    private static readonly SolidColorBrush AmberSearchCardBorderBrush = CreateFrozenBrush(Color.FromArgb(72, 251, 191, 36));
-    private static readonly SolidColorBrush AmberReminderCardBgBrush = CreateFrozenBrush(Color.FromArgb(26, 251, 191, 36));
-    private static readonly SolidColorBrush AmberReminderCardBorderBrush = CreateFrozenBrush(Color.FromArgb(80, 251, 191, 36));
+    private static readonly SolidColorBrush AmberSearchCardBgBrush = CreateFrozenBrush(Color.FromArgb(20, 251, 191, 36));
+    private static readonly SolidColorBrush AmberSearchCardBorderBrush = CreateFrozenBrush(Color.FromArgb(52, 251, 191, 36));
+    private static readonly SolidColorBrush AmberReminderCardBgBrush = CreateFrozenBrush(Color.FromArgb(22, 251, 191, 36));
+    private static readonly SolidColorBrush AmberReminderCardBorderBrush = CreateFrozenBrush(Color.FromArgb(56, 251, 191, 36));
     private static readonly SolidColorBrush AmberPillBgBrush = CreateFrozenBrush(Color.FromArgb(40, 251, 191, 36));
 
     private static Geometry CreateFrozenGeometry(string pathData)
@@ -132,6 +132,7 @@ public partial class CalendarFlyoutWindow : Window
         _search = search;
         _quietMode = quietMode;
         _prayers = prayers;
+        PersianCalendarEngine.UsePersianDigits = _settings.Current.UsePersianDigits;
 
         InitializeComponent();
         GraphicsPerformanceService.ConfigureCardShadow(MainCardShadowBorder);
@@ -472,7 +473,7 @@ public partial class CalendarFlyoutWindow : Window
 
     private void OnMainClipGridSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        MainClipGrid.Clip = GraphicsPerformanceService.CreateFrozenRoundedClip(e.NewSize.Width, e.NewSize.Height, 17);
+        MainClipGrid.Clip = GraphicsPerformanceService.CreateFrozenRoundedClip(e.NewSize.Width, e.NewSize.Height, 15);
     }
 
     private void OnWindowDeactivated(object? sender, EventArgs e)
@@ -487,8 +488,17 @@ public partial class CalendarFlyoutWindow : Window
         DateTime iranNow = _clock.GetIranNow();
         DateOnly iranToday = DateOnly.FromDateTime(iranNow);
 
-        HeroClockHmText.Text = PersianCalendarEngine.ToPersianDigits($"{iranNow.Hour:00}:{iranNow.Minute:00}");
+        HeroClockHmText.Text = PersianCalendarEngine.FormatClockTime(iranNow.Hour, iranNow.Minute, includePeriod: false);
         HeroClockSecText.Text = PersianCalendarEngine.ToPersianDigits($"{iranNow.Second:00}");
+        if (_settings.Current.Use24HourClock)
+        {
+            HeroClockPeriodText.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            HeroClockPeriodText.Text = PersianCalendarEngine.GetClockPeriodLabel(iranNow.Hour);
+            HeroClockPeriodText.Visibility = Visibility.Visible;
+        }
 
         bool isDay = _clock.IsDaytime(iranNow);
         DayNightIcon.Data = isDay ? SunGeometry : MoonGeometry;
@@ -798,7 +808,7 @@ public partial class CalendarFlyoutWindow : Window
             {
                 var n0 = dayNotes[0];
                 string prefix = n0.HasReminder
-                    ? $"یادآور {PersianCalendarEngine.ToPersianDigits($"{n0.ReminderHour:00}:{n0.ReminderMinute:00}")}: "
+                    ? $"یادآور {PersianCalendarEngine.FormatClockTime(n0.ReminderHour, n0.ReminderMinute)}: "
                     : "یادداشت: ";
                 string extra = dayNotes.Count > 1 ? $" (+{PersianCalendarEngine.ToPersianDigits(dayNotes.Count - 1)})" : "";
                 tipLines.Add(prefix + n0.Title + extra);
@@ -1041,13 +1051,13 @@ public partial class CalendarFlyoutWindow : Window
         if (isOfficialHoliday || isFriday)
         {
             SideDayBadge.SetResourceReference(Border.BackgroundProperty, "HolidaySoftBrush");
-            SideDayBadge.SetResourceReference(Border.BorderBrushProperty, "HolidayTextBrush");
+            SideDayBadge.SetResourceReference(Border.BorderBrushProperty, "HolidayBorderBrush");
             SideDayNumberText.SetResourceReference(TextBlock.ForegroundProperty, "HolidayTextBrush");
         }
         else
         {
             SideDayBadge.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
-            SideDayBadge.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+            SideDayBadge.SetResourceReference(Border.BorderBrushProperty, "SubtleBorderBrush");
             SideDayNumberText.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
         }
 
@@ -1107,16 +1117,16 @@ public partial class CalendarFlyoutWindow : Window
         {
             var card = new Border
             {
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(10, 8, 10, 8),
-                Margin = new Thickness(0, 0, 0, 6),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(12, 8, 12, 8),
+                Margin = new Thickness(0, 0, 0, 8),
                 BorderThickness = new Thickness(1)
             };
 
             if (ev.IsHoliday)
             {
                 card.SetResourceReference(Border.BackgroundProperty, "HolidaySoftBrush");
-                card.SetResourceReference(Border.BorderBrushProperty, "HolidayTextBrush");
+                card.SetResourceReference(Border.BorderBrushProperty, "HolidayBorderBrush");
             }
             else
             {
@@ -1356,9 +1366,9 @@ public partial class CalendarFlyoutWindow : Window
     {
         var card = new Border
         {
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(9, 8, 9, 8),
-            Margin = new Thickness(0, 0, 0, 6),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 8, 12, 8),
+            Margin = new Thickness(0, 0, 0, 8),
             BorderThickness = new Thickness(1),
             Cursor = Cursors.Hand
         };
@@ -1366,7 +1376,7 @@ public partial class CalendarFlyoutWindow : Window
         if (item.IsHoliday)
         {
             card.SetResourceReference(Border.BackgroundProperty, "HolidaySoftBrush");
-            card.SetResourceReference(Border.BorderBrushProperty, "HolidayTextBrush");
+            card.SetResourceReference(Border.BorderBrushProperty, "HolidayBorderBrush");
         }
         else if (item.BadgeKind == "reminder")
         {
@@ -1624,7 +1634,7 @@ public partial class CalendarFlyoutWindow : Window
 
         if (note.HasReminder)
         {
-            string timeText = PersianCalendarEngine.ToPersianDigits($"{note.ReminderHour:00}:{note.ReminderMinute:00}");
+            string timeText = PersianCalendarEngine.FormatClockTime(note.ReminderHour, note.ReminderMinute);
             metaRow.Children.Add(MakeAmberPill($"{timeText} تهران"));
         }
 
@@ -1703,8 +1713,8 @@ public partial class CalendarFlyoutWindow : Window
     {
         var b = new Border
         {
-            CornerRadius = new CornerRadius(5),
-            Padding = new Thickness(6, 1.5, 6, 1.5),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(6, 2, 6, 2),
             Margin = new Thickness(0, 0, 4, 2)
         };
         b.SetResourceReference(Border.BackgroundProperty, bgResKey);
@@ -1718,8 +1728,8 @@ public partial class CalendarFlyoutWindow : Window
     {
         var b = new Border
         {
-            CornerRadius = new CornerRadius(5),
-            Padding = new Thickness(6, 1.5, 6, 1.5),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(6, 2, 6, 2),
             Margin = new Thickness(0, 0, 4, 2),
             Background = AmberPillBgBrush
         };
@@ -1955,7 +1965,7 @@ public partial class CalendarFlyoutWindow : Window
 
             var hint = new TextBlock
             {
-                Text = "روی هر روز در تقویم کلیک کنید یا از دکمه بالا یک یادآور جدید بسازید.",
+                Text = "روی هر روز در تقویم کلیک کنید یا از دکمه بالا یک یادآور جدید بسازید",
                 FontSize = 12,
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
@@ -2003,14 +2013,14 @@ public partial class CalendarFlyoutWindow : Window
     {
         QuietModeService.EnableForMinutes(_settings.Current, DateTime.UtcNow, 60);
         SaveAndNotifySettings();
-        ShowMiniToast("سکوت به مدت ۱ ساعت فعال شد");
+        ShowMiniToast(PersianCalendarEngine.ToPersianDigits("سکوت به مدت 1 ساعت فعال شد"));
     }
 
     private void OnQuickDndMorning(object sender, RoutedEventArgs e)
     {
         QuietModeService.EnableUntilTehranMorning(_settings.Current, _clock.GetIranNow(), morningHour: 8);
         SaveAndNotifySettings();
-        ShowMiniToast("سکوت تا ساعت ۰۸:۰۰ تهران فعال شد");
+        ShowMiniToast($"سکوت تا ساعت {PersianCalendarEngine.FormatClockTime(8, 0)} تهران فعال شد");
     }
 
     private void OnQuickDndOn(object sender, RoutedEventArgs e)
@@ -2194,8 +2204,8 @@ public partial class CalendarFlyoutWindow : Window
             var tile = new Border
             {
                 CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(4, 5.5, 4, 5.5),
-                Margin = new Thickness(2.5),
+                Padding = new Thickness(2, 6, 2, 6),
+                Margin = new Thickness(2),
                 BorderThickness = new Thickness(1)
             };
             tile.SetResourceReference(Border.BackgroundProperty, isNext ? "AccentSoftBrush" : "InputBgBrush");
@@ -2213,11 +2223,12 @@ public partial class CalendarFlyoutWindow : Window
             var tm = new TextBlock
             {
                 Text = PrayerTimesService.FormatTimePersian(c.Time),
-                FontSize = 13,
-                FontWeight = FontWeights.Bold,
+                FontSize = _settings.Current.Use24HourClock ? 13 : 12,
+                FontWeight = FontWeights.SemiBold,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 1.5, 0, 0)
+                Margin = new Thickness(0, 2, 0, 0)
             };
+            System.Windows.Documents.Typography.SetNumeralAlignment(tm, FontNumeralAlignment.Tabular);
             tm.SetResourceReference(TextBlock.ForegroundProperty, isNext ? "AccentBrush" : "TextPrimaryBrush");
 
             sp.Children.Add(lbl);
@@ -2568,7 +2579,8 @@ public partial class CalendarFlyoutWindow : Window
         ConvOutGregNum.Text = res.GregorianNumeric;
         ConvOutHijriLong.Text = res.HijriLong;
         ConvOutHijriNum.Text = res.HijriNumeric;
-        ConvMetaText.Text = $"فصل {res.SeasonName}  •  سال شمسی {(res.IsShamsiLeapYear ? "کبیسه است (۳۶۶ روز)" : "عادی است (۳۶۵ روز)")}";
+        ConvMetaText.Text = PersianCalendarEngine.ToPersianDigits(
+            $"فصل {res.SeasonName}  •  سال شمسی {(res.IsShamsiLeapYear ? "کبیسه است (366 روز)" : "عادی است (365 روز)")}");
     }
 
     private void OnCopyConvShamsi(object sender, RoutedEventArgs e)
@@ -2773,6 +2785,21 @@ public partial class CalendarFlyoutWindow : Window
         AppearDarkBtn.Tag = s.BaseAppearance == BaseAppearance.Dark ? "Active" : null;
         AppearLightBtn.Tag = s.BaseAppearance == BaseAppearance.Light ? "Active" : null;
 
+        DigitsPersianBtn.Tag = s.UsePersianDigits ? "Active" : null;
+        DigitsLatinBtn.Tag = !s.UsePersianDigits ? "Active" : null;
+
+        Clock24Btn.Tag = s.Use24HourClock ? "Active" : null;
+        Clock12Btn.Tag = !s.Use24HourClock ? "Active" : null;
+        Clock24Btn.Content = PersianCalendarEngine.ToPersianDigits("24 ساعته");
+        Clock12Btn.Content = PersianCalendarEngine.ToPersianDigits("12 ساعته");
+
+        PresetTime09Btn.Content = PersianCalendarEngine.ToPersianDigits("09:00");
+        PresetTime12Btn.Content = PersianCalendarEngine.ToPersianDigits("12:00");
+        PresetTime18Btn.Content = PersianCalendarEngine.ToPersianDigits("18:00");
+        PresetTime21Btn.Content = PersianCalendarEngine.ToPersianDigits("21:00");
+        QuickDnd1hBtn.Content = PersianCalendarEngine.ToPersianDigits("1 ساعت");
+        QuickDndMorningBtn.Content = $"تا {PersianCalendarEngine.FormatClockTime(8, 0)}";
+
         EffectsToggle.IsChecked = s.EnableSeasonalEffects;
         TaskbarWidgetToggle.IsChecked = s.ShowTaskbarWidget;
         TaskbarSecondsToggle.IsChecked = s.ShowSecondsOnTaskbar;
@@ -2785,7 +2812,7 @@ public partial class CalendarFlyoutWindow : Window
         FmtNumericBtn.Tag = s.TaskbarDateFormat == TaskbarDateFormat.NumericSlash ? "Active" : null;
         FmtShortBtn.Tag = s.TaskbarDateFormat == TaskbarDateFormat.ShortPersian ? "Active" : null;
         FmtWeekdayBtn.Tag = s.TaskbarDateFormat == TaskbarDateFormat.WeekdayAndShort ? "Active" : null;
-        TaskbarOffsetText.Text = $"{s.TaskbarHorizontalOffset} px";
+        TaskbarOffsetText.Text = $"{PersianCalendarEngine.ToPersianDigits(s.TaskbarHorizontalOffset)} پیکسل";
 
         HotkeyEnabledToggle.IsChecked = s.HotkeyEnabled;
         HotkeyCurrentText.Text = s.HotkeyEnabled
@@ -2805,7 +2832,9 @@ public partial class CalendarFlyoutWindow : Window
         RefreshUpdateControls(_updates.AvailableUpdate ?? _pendingUpdate);
 
         string sign = s.HijriDayOffset > 0 ? "+" : (s.HijriDayOffset < 0 ? "−" : "");
-        HijriOffsetText.Text = $"{sign}{PersianCalendarEngine.ToPersianDigits(Math.Abs(s.HijriDayOffset))} روز";
+        HijriOffsetText.Text = string.IsNullOrEmpty(sign)
+            ? $"{PersianCalendarEngine.ToPersianDigits(0)} روز"
+            : $"\u202A\u200E{sign}{PersianCalendarEngine.ToPersianDigits(Math.Abs(s.HijriDayOffset))}\u200E\u202C روز";
     }
 
     private void SaveAndNotifySettings(bool rerenderCalendar = false)
@@ -2832,6 +2861,37 @@ public partial class CalendarFlyoutWindow : Window
     private void OnSelectAppearSystem(object s, RoutedEventArgs e) { _settings.Current.BaseAppearance = BaseAppearance.System; SaveAndNotifySettings(); }
     private void OnSelectAppearDark(object s, RoutedEventArgs e) { _settings.Current.BaseAppearance = BaseAppearance.Dark; SaveAndNotifySettings(); }
     private void OnSelectAppearLight(object s, RoutedEventArgs e) { _settings.Current.BaseAppearance = BaseAppearance.Light; SaveAndNotifySettings(); }
+
+    private void OnSelectDigitsPersian(object s, RoutedEventArgs e) => ApplyDigitStyleSetting(usePersian: true);
+    private void OnSelectDigitsLatin(object s, RoutedEventArgs e) => ApplyDigitStyleSetting(usePersian: false);
+
+    private void ApplyDigitStyleSetting(bool usePersian)
+    {
+        _settings.Current.UsePersianDigits = usePersian;
+        PersianCalendarEngine.UsePersianDigits = usePersian;
+        SaveAndNotifySettings(rerenderCalendar: true);
+        RecalculateConverter();
+        RecalculateAge();
+        RecalculateDateDiff();
+        RefreshDndVisuals();
+        RenderAllNotesTab();
+        if (_isSideOpen && _isSearchOpen)
+            RunSearch();
+    }
+
+    private void OnSelectClock24(object s, RoutedEventArgs e) => ApplyClockFormatSetting(use24Hour: true);
+    private void OnSelectClock12(object s, RoutedEventArgs e) => ApplyClockFormatSetting(use24Hour: false);
+
+    private void ApplyClockFormatSetting(bool use24Hour)
+    {
+        _settings.Current.Use24HourClock = use24Hour;
+        PersianCalendarEngine.Use24HourClock = use24Hour;
+        SaveAndNotifySettings(rerenderCalendar: true);
+        RefreshDndVisuals();
+        RenderAllNotesTab();
+        if (_isSideOpen && _isSearchOpen)
+            RunSearch();
+    }
 
     private void OnSelectFmtNumeric(object s, RoutedEventArgs e) { _settings.Current.TaskbarDateFormat = TaskbarDateFormat.NumericSlash; SaveAndNotifySettings(); }
     private void OnSelectFmtShort(object s, RoutedEventArgs e) { _settings.Current.TaskbarDateFormat = TaskbarDateFormat.ShortPersian; SaveAndNotifySettings(); }
@@ -3010,7 +3070,7 @@ public partial class CalendarFlyoutWindow : Window
         InstallUpdateBtn.IsEnabled = false;
         SettingsUpdateProgressPanel.Visibility = Visibility.Visible;
         SettingsUpdateProgressBar.Width = 0;
-        UpdateStatusText.Text = "در حال دانلود نسخه جدید... ۰٪";
+        UpdateStatusText.Text = $"در حال دانلود نسخه جدید... {PersianCalendarEngine.ToPersianDigits(0)}٪";
         UpdateStatusText.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
 
         double maxW = Math.Max(140, SettingsUpdateProgressPanel.ActualWidth > 40 ? SettingsUpdateProgressPanel.ActualWidth : 300);

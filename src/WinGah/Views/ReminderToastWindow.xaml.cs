@@ -16,9 +16,8 @@ public partial class ReminderToastWindow : Window
     private static readonly Geometry CrescentGeometry = CreateFrozenGeometry(
         "M12.5,2.5 A7.5,7.5 0 1 0 18.2,14.6 A6.1,6.1 0 1 1 12.5,2.5 Z");
 
-    private static readonly RadialGradientBrush ReminderGlowBrush = CreateFrozenRadialGlow(Color.FromArgb(42, 251, 191, 36));
     private static readonly SolidColorBrush ReminderIconBgBrush = CreateFrozenBrush(Color.FromArgb(36, 251, 191, 36));
-    private static readonly SolidColorBrush ReminderIconBorderBrush = CreateFrozenBrush(Color.FromArgb(80, 251, 191, 36));
+    private static readonly SolidColorBrush ReminderIconBorderBrush = CreateFrozenBrush(Color.FromArgb(68, 251, 191, 36));
     private static readonly SolidColorBrush ReminderGoldBrush = CreateFrozenBrush(Color.FromRgb(251, 191, 36));
     private static readonly SolidColorBrush ReminderPillBgBrush = CreateFrozenBrush(Color.FromArgb(40, 251, 191, 36));
 
@@ -32,13 +31,6 @@ public partial class ReminderToastWindow : Window
     private static SolidColorBrush CreateFrozenBrush(Color c)
     {
         var b = new SolidColorBrush(c);
-        b.Freeze();
-        return b;
-    }
-
-    private static RadialGradientBrush CreateFrozenRadialGlow(Color innerColor)
-    {
-        var b = new RadialGradientBrush(innerColor, Colors.Transparent);
         b.Freeze();
         return b;
     }
@@ -85,7 +77,6 @@ public partial class ReminderToastWindow : Window
         _activeDate = shamsiToday;
 
         // Golden Reminder styling (pre-baked frozen brushes)
-        ToastGlowEllipse.Fill = ReminderGlowBrush;
         ToastIconBorder.Background = ReminderIconBgBrush;
         ToastIconBorder.BorderBrush = ReminderIconBorderBrush;
         ToastIconPath.Data = BellGeometry;
@@ -98,9 +89,10 @@ public partial class ReminderToastWindow : Window
         ReminderActionsGrid.Visibility = Visibility.Visible;
         AdhanDismissBtn.Visibility = Visibility.Collapsed;
 
-        string timeStr = PersianCalendarEngine.ToPersianDigits($"{note.ReminderHour:00}:{note.ReminderMinute:00}");
+        string timeStr = PersianCalendarEngine.FormatClockTime(note.ReminderHour, note.ReminderMinute);
         ToastTimePillText.Text = $"{timeStr} تهران";
         ToastDatePillText.Text = calendar.FormatShamsiShort(shamsiToday);
+        SnoozeBtn.Content = PersianCalendarEngine.ToPersianDigits("10 دقیقه بعد");
         ToastRepeatPill.Visibility = note.RepeatYearly ? Visibility.Visible : Visibility.Collapsed;
 
         ToastTitleText.Text = string.IsNullOrWhiteSpace(note.Title) ? "یادآور" : note.Title;
@@ -133,7 +125,6 @@ public partial class ReminderToastWindow : Window
         _activeDate = shamsiToday;
 
         // Crisp Theme Accent styling for Adhan
-        ToastGlowEllipse.Fill = CreateFrozenRadialGlow((Color)FindResource("GlowColor1"));
         ToastIconBorder.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "AccentSoftBrush");
         ToastIconBorder.SetResourceReference(System.Windows.Controls.Border.BorderBrushProperty, "AccentBrush");
         ToastIconPath.Data = CrescentGeometry;
@@ -147,7 +138,7 @@ public partial class ReminderToastWindow : Window
         AdhanDismissBtn.Visibility = Visibility.Visible;
 
         ToastTitleText.Text = $"{alert.Label} به افق {alert.CityName}";
-        ToastBodyText.Text = "وقت شرعی فرا رسید.";
+        ToastBodyText.Text = "وقت شرعی فرا رسید";
         ToastBodyScroller.Visibility = Visibility.Visible;
         ToastBodyScroller.ScrollToTop();
 

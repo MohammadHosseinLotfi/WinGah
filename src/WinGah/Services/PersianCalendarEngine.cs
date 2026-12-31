@@ -103,9 +103,62 @@ public sealed class PersianCalendarEngine
 
     // --- Digit helpers ---
 
+    /// <summary>
+    /// Controls whether UI numbers across WinGah (clocks, dates, calendar grid, prayer times,
+    /// taskbar clock, tray badge, and settings) render with Persian digits (۰-۹) or Latin digits (0-9).
+    /// </summary>
+    public static bool UsePersianDigits { get; set; } = true;
+
+    /// <summary>
+    /// Controls whether displayed clocks and times use 24-hour (17:32) or 12-hour (5:32 ب.ظ / 5:32 PM) format.
+    /// </summary>
+    public static bool Use24HourClock { get; set; } = true;
+
+    public static string GetClockPeriodLabel(int hour24)
+    {
+        bool isPm = hour24 >= 12;
+        return UsePersianDigits
+            ? (isPm ? "ب.ظ" : "ق.ظ")
+            : (isPm ? "PM" : "AM");
+    }
+
+    /// <summary>
+    /// Formats a clock time honoring both Use24HourClock and UsePersianDigits.
+    /// Set includePeriod = false for narrow vertical/compact taskbar modes or separate period badges.
+    /// </summary>
+    public static string FormatClockTime(int hour24, int minute, int? second = null, bool includePeriod = true)
+    {
+        if (Use24HourClock)
+        {
+            string raw = second.HasValue
+                ? $"{hour24:00}:{minute:00}:{second.Value:00}"
+                : $"{hour24:00}:{minute:00}";
+            return ToPersianDigits(raw);
+        }
+
+        int hour12 = hour24 % 12;
+        if (hour12 == 0) hour12 = 12;
+
+        string digits = second.HasValue
+            ? $"{hour12}:{minute:00}:{second.Value:00}"
+            : $"{hour12}:{minute:00}";
+        digits = ToPersianDigits(digits);
+
+        if (!includePeriod)
+            return digits;
+
+        string period = GetClockPeriodLabel(hour24);
+        return UsePersianDigits
+            ? $"{digits} {period}"
+            : $"\u202A\u200E{digits} {period}\u200E\u202C";
+    }
+
     public static string ToPersianDigits(string input)
     {
         if (string.IsNullOrEmpty(input)) return input;
+        if (!UsePersianDigits)
+            return ToEnglishDigits(input);
+
         var sb = new StringBuilder(input.Length);
         foreach (char c in input)
         {
@@ -119,12 +172,24 @@ public sealed class PersianCalendarEngine
         string s = format is null
             ? value.ToString(CultureInfo.InvariantCulture)
             : value.ToString(format, CultureInfo.InvariantCulture);
-        return ToPersianDigits(s);
+        return UsePersianDigits ? ToPersianDigits(s) : s;
     }
 
     public static string ToEnglishDigits(string input)
     {
         if (string.IsNullOrEmpty(input)) return input;
+        bool hasNonLatinDigit = false;
+        for (int i = 0; i < input.Length; i++)
+        {
+            char ch = input[i];
+            if (ch is (>= '\u06F0' and <= '\u06F9') or (>= '\u0660' and <= '\u0669'))
+            {
+                hasNonLatinDigit = true;
+                break;
+            }
+        }
+        if (!hasNonLatinDigit) return input;
+
         var sb = new StringBuilder(input.Length);
         foreach (char c in input)
         {

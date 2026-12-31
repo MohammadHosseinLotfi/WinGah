@@ -19,7 +19,11 @@ public enum TaskbarClockDensity
     CompactHorizontal = 1,
     FullVertical = 2,
     CompactVertical = 3,
-    HiddenNoSpace = 4
+    HiddenNoSpace = 4,
+    MediumHorizontal = 5,
+    InlineFullHorizontal = 6,
+    InlineCompactHorizontal = 7,
+    InlineTimeOnlyHorizontal = 8
 }
 
 public readonly record struct PixelRect(int Left, int Top, int Right, int Bottom)
@@ -63,16 +67,29 @@ public readonly record struct TaskbarPlacement(
     double MonitorBottomDip,
     double DpiScale)
 {
-    public bool IsCompactText => Density is TaskbarClockDensity.CompactHorizontal or TaskbarClockDensity.CompactVertical;
+    public bool IsCompactText => Density is
+        TaskbarClockDensity.CompactHorizontal or
+        TaskbarClockDensity.CompactVertical or
+        TaskbarClockDensity.InlineCompactHorizontal or
+        TaskbarClockDensity.InlineTimeOnlyHorizontal;
+
+    public bool IsInlineHorizontal => Density is
+        TaskbarClockDensity.InlineFullHorizontal or
+        TaskbarClockDensity.InlineCompactHorizontal or
+        TaskbarClockDensity.InlineTimeOnlyHorizontal;
 }
 
 public sealed class TaskbarPositionService
 {
     private const int IdleObstacleRefreshIntervalMs = 15000;
     private const int ActiveObstacleCooldownMs = 1500;
+    private const double ShortTaskbarMaxHeightDip = 36.5;
+    private const double MediumTaskbarMaxHeightDip = 43.5;
     private const double CompactVerticalThresholdDip = 82.0;
     private const double CompactHorizontalMinGapDip = 48.0;
     private const double CompactHorizontalEstimatedWidthDip = 48.0;
+    private const double InlineCompactEstimatedWidthDip = 96.0;
+    private const double InlineTimeOnlyEstimatedWidthDip = 48.0;
     private const double VerticalMinGapDip = 40.0;
 
     private static readonly System.Windows.Automation.Condition TaskbarButtonCondition = new OrCondition(
@@ -106,7 +123,8 @@ public sealed class TaskbarPositionService
         double fullHorizontalWidthDip,
         int horizontalOffsetPx,
         IntPtr ownWindowHandle,
-        IntPtr flyoutWindowHandle)
+        IntPtr flyoutWindowHandle,
+        double inlineFullWidthDip = 148.0)
     {
         IntPtr trayHwnd = NativeMethods.FindWindowW("Shell_TrayWnd", null);
         if (trayHwnd == IntPtr.Zero || !NativeMethods.IsWindowVisible(trayHwnd))
@@ -178,7 +196,7 @@ public sealed class TaskbarPositionService
 
         return ComputeHorizontalPlacement(
             edge, trayHwnd, notifyHwnd, hasNotify, notifyRect,
-            trayRect, fullHorizontalWidthDip, horizontalOffsetPx, ownWindowHandle, scale,
+            trayRect, fullHorizontalWidthDip, inlineFullWidthDip, horizontalOffsetPx, ownWindowHandle, scale,
             taskbarLeftDip, taskbarTopDip, taskbarRightDip, taskbarBottomDip,
             monitorLeftDip, monitorTopDip, monitorRightDip, monitorBottomDip);
     }
@@ -422,8 +440,7 @@ public sealed class TaskbarPositionService
         => ComputeVerticalSpaceMetrics(notifyTopPx, taskbarTopPx, taskbarHeightPx, scale, buttons).AnchorEndPx;
 
     /// <summary>
-    /// Pure, hysteresis-stabilized horizontal density chooser:
-    /// Full -> CompactHorizontal (for 150% DPI / tight gaps like Settings next to SystemTray) -> HiddenNoSpace (zero free room).
+    /// Pure, hysteresis-stabilized horizontal density chooser (defaulting to standard Windows 11 48 DIP taskbar height).
     /// </summary>
     public static TaskbarClockDensity ResolveHorizontalDensity(
         double availableGapDip,
@@ -431,9 +448,75 @@ public sealed class TaskbarPositionService
         double fullWidthDip,
         int horizontalOffsetDip,
         TaskbarClockDensity previousDensity)
+        => ResolveHorizontalDensity(
+            availableGapDip,
+            hasContentBound,
+            fullWidthDip,
+            horizontalOffsetDip,
+            taskbarHeightDip: 48.0,
+            previousDensity);
+
+    /// <summary>
+    /// Pure, height-aware &amp; hysteresis-stabilized horizontal density chooser:
+    /// - Short taskbars (&lt;= 36.5 DIPs, e.g. Windows 10 30px Small Taskbar): InlineFull -> InlineCompact -> InlineTimeOnly -> HiddenNoSpace
+    /// - Medium taskbars (37..43.5 DIPs, e.g. Windows 10 40px): MediumHorizontal -> CompactHorizontal -> HiddenNoSpace
+    /// - Standard taskbars (&gt;= 44 DIPs, e.g. Windows 11 48px): FullHorizontal -> CompactHorizontal -> HiddenNoSpace
+    /// </summary>
+    public static TaskbarClockDensity ResolveHorizontalDensity(
+        double availableGapDip,
+        bool hasContentBound,
+        double fullWidthDip,
+        int horizontalOffsetDip,
+        double taskbarHeightDip,
+        TaskbarClockDensity previousDensity)
     {
+        bool isShortBar = taskbarHeightDip > 0 && taskbarHeightDip <= ShortTaskbarMaxHeightDip;
+        if (isShortBar)
+        {
+            if (!hasContentBound)
+                return TaskbarClockDensity.InlineFullHorizontal;
+
+            if (previousDensity == TaskbarClockDensity.HiddenNoSpace)
+            {
+                if (availableGapDip < CompactHorizontalMinGapDip + 6.0)
+                    return TaskbarClockDensity.HiddenNoSpace;
+            }
+            else if (availableGapDip < CompactHorizontalMinGapDip)
+            {
+                return TaskbarClockDensity.HiddenNoSpace;
+            }
+
+            double inlineFullNeeded = Math.Max(118.0, fullWidthDip) + Math.Max(0, horizontalOffsetDip) + 6.0;
+            double inlineCompactNeeded = InlineCompactEstimatedWidthDip + Math.Min(Math.Max(0, horizontalOffsetDip), 4) + 4.0;
+
+            if (previousDensity == TaskbarClockDensity.InlineTimeOnlyHorizontal)
+            {
+                if (availableGapDip < inlineCompactNeeded + 8.0)
+                    return TaskbarClockDensity.InlineTimeOnlyHorizontal;
+            }
+            else if (availableGapDip < inlineCompactNeeded)
+            {
+                return TaskbarClockDensity.InlineTimeOnlyHorizontal;
+            }
+
+            if (previousDensity == TaskbarClockDensity.InlineCompactHorizontal)
+            {
+                return availableGapDip >= inlineFullNeeded + 8.0
+                    ? TaskbarClockDensity.InlineFullHorizontal
+                    : TaskbarClockDensity.InlineCompactHorizontal;
+            }
+
+            return availableGapDip >= inlineFullNeeded
+                ? TaskbarClockDensity.InlineFullHorizontal
+                : TaskbarClockDensity.InlineCompactHorizontal;
+        }
+
+        TaskbarClockDensity fullMode = taskbarHeightDip > 0 && taskbarHeightDip <= MediumTaskbarMaxHeightDip
+            ? TaskbarClockDensity.MediumHorizontal
+            : TaskbarClockDensity.FullHorizontal;
+
         if (!hasContentBound)
-            return TaskbarClockDensity.FullHorizontal;
+            return fullMode;
 
         double fullNeededDip = Math.Max(78.0, fullWidthDip) + Math.Max(0, horizontalOffsetDip) + 6.0;
 
@@ -450,13 +533,27 @@ public sealed class TaskbarPositionService
         if (previousDensity == TaskbarClockDensity.CompactHorizontal)
         {
             return availableGapDip >= fullNeededDip + 8.0
-                ? TaskbarClockDensity.FullHorizontal
+                ? fullMode
                 : TaskbarClockDensity.CompactHorizontal;
         }
 
         return availableGapDip >= fullNeededDip
-            ? TaskbarClockDensity.FullHorizontal
+            ? fullMode
             : TaskbarClockDensity.CompactHorizontal;
+    }
+
+    public static double ComputeHorizontalWidgetHeightDip(double taskbarHeightDip)
+    {
+        if (taskbarHeightDip <= 0)
+            return 40.0;
+
+        if (taskbarHeightDip <= ShortTaskbarMaxHeightDip)
+            return Math.Max(22.0, Math.Min(32.0, taskbarHeightDip - 4.0));
+
+        if (taskbarHeightDip <= MediumTaskbarMaxHeightDip)
+            return Math.Max(32.0, taskbarHeightDip - 4.0);
+
+        return Math.Max(36.0, Math.Min(46.0, taskbarHeightDip - 6.0));
     }
 
     /// <summary>
@@ -522,6 +619,7 @@ public sealed class TaskbarPositionService
         NativeMethods.RECT notifyRect,
         NativeMethods.RECT trayRect,
         double fullHorizontalWidthDip,
+        double inlineFullWidthDip,
         int horizontalOffsetPx,
         IntPtr ownWindowHandle,
         double scale,
@@ -559,13 +657,18 @@ public sealed class TaskbarPositionService
             }
         }
 
+        double taskbarHeightDip = trayRect.Height / scale;
+        bool isShortBar = taskbarHeightDip > 0 && taskbarHeightDip <= ShortTaskbarMaxHeightDip;
+        double activeFullWidthDip = isShortBar ? inlineFullWidthDip : fullHorizontalWidthDip;
+
         double availableGapDip = (anchorRightPx - contentEndPx) / scale;
         TaskbarClockDensity prevDensity = _lastResolvedDensity;
         TaskbarClockDensity density = ResolveHorizontalDensity(
             availableGapDip,
             hasContentBound,
-            fullHorizontalWidthDip,
+            activeFullWidthDip,
             horizontalOffsetPx,
+            taskbarHeightDip,
             prevDensity);
         _lastResolvedDensity = density;
 
@@ -578,14 +681,13 @@ public sealed class TaskbarPositionService
                 scale);
         }
 
-        int effectiveOffsetDip = density == TaskbarClockDensity.CompactHorizontal
+        int effectiveOffsetDip = density is TaskbarClockDensity.CompactHorizontal or TaskbarClockDensity.InlineTimeOnlyHorizontal
             ? Math.Min(horizontalOffsetPx, 2)
             : horizontalOffsetPx;
         int offsetScaled = (int)Math.Round(effectiveOffsetDip * scale);
 
         // Use real Win32 physical window width when visible in the same density mode for 0px rounding error across all DPI scales!
         int widgetWidthPx = 0;
-        int measuredHeightPx = 0;
         if (ownWindowHandle != IntPtr.Zero &&
             NativeMethods.IsWindowVisible(ownWindowHandle) &&
             density == prevDensity &&
@@ -593,13 +695,17 @@ public sealed class TaskbarPositionService
             ownRect.Width > (int)(32 * scale))
         {
             widgetWidthPx = ownRect.Width;
-            measuredHeightPx = ownRect.Height;
         }
         else
         {
-            double estWidthDip = density == TaskbarClockDensity.CompactHorizontal
-                ? CompactHorizontalEstimatedWidthDip
-                : Math.Max(78.0, fullHorizontalWidthDip);
+            double estWidthDip = density switch
+            {
+                TaskbarClockDensity.InlineFullHorizontal => Math.Max(118.0, inlineFullWidthDip),
+                TaskbarClockDensity.InlineCompactHorizontal => InlineCompactEstimatedWidthDip,
+                TaskbarClockDensity.InlineTimeOnlyHorizontal => InlineTimeOnlyEstimatedWidthDip,
+                TaskbarClockDensity.CompactHorizontal => CompactHorizontalEstimatedWidthDip,
+                _ => Math.Max(78.0, fullHorizontalWidthDip)
+            };
             widgetWidthPx = (int)Math.Round(estWidthDip * scale);
         }
 
@@ -616,11 +722,8 @@ public sealed class TaskbarPositionService
         if (leftPx < minLeftPx) leftPx = minLeftPx;
         if (leftPx + widgetWidthPx > trayRect.Right) leftPx = trayRect.Right - widgetWidthPx;
 
-        double taskbarHeightDip = trayRect.Height / scale;
-        double widgetHeightDip = Math.Max(32, Math.Min(46, taskbarHeightDip - 6));
-        int widgetHeightPx = measuredHeightPx > (int)(26 * scale)
-            ? measuredHeightPx
-            : (int)Math.Round(widgetHeightDip * scale);
+        double widgetHeightDip = ComputeHorizontalWidgetHeightDip(taskbarHeightDip);
+        int widgetHeightPx = (int)Math.Round(widgetHeightDip * scale);
         int topPx = trayRect.Top + (trayRect.Height - widgetHeightPx) / 2;
 
         return new TaskbarPlacement(

@@ -42,7 +42,6 @@ public sealed class ThemePalette
 
     public required string BorderBrush { get; init; }
     public required string SubtleBorderBrush { get; init; }
-    public required string InnerHighlight { get; init; }
 
     public required string TextPrimary { get; init; }
     public required string TextSecondary { get; init; }
@@ -55,9 +54,6 @@ public sealed class ThemePalette
 
     public required string HolidayText { get; init; }
     public required string HolidaySoft { get; init; }
-
-    public required string GlowColor1 { get; init; }
-    public required string GlowColor2 { get; init; }
 
     public required string BadgeIranBg { get; init; }
     public required string BadgeIranFg { get; init; }

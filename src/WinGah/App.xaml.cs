@@ -56,6 +56,7 @@ public partial class App : Application
     private int _lastSeasonMonth = -1;
     private TaskbarPlacement _lastPlacement;
     private double _lastFullHorizontalWidthDip = 88;
+    private double _lastInlineFullWidthDip = 148;
 
     // Zero-allocation idle tick caches (avoid rebuilding unchanged date/tooltip strings every 1s)
     private DateOnly _cachedTickDate;
@@ -72,6 +73,8 @@ public partial class App : Application
     private int _cachedClockSecond = -1;
     private bool _cachedClockShowSeconds;
     private bool _cachedClockCompact;
+    private bool _cachedClockUse24Hour = true;
+    private bool _cachedClockIncludePeriod = true;
     private DateOnly _cachedClockDate;
     private TaskbarDateFormat _cachedClockDateFormat = (TaskbarDateFormat)(-1);
 
@@ -98,6 +101,8 @@ public partial class App : Application
 
         // Initialize core services
         _settings = new SettingsService();
+        PersianCalendarEngine.UsePersianDigits = _settings.Current.UsePersianDigits;
+        PersianCalendarEngine.Use24HourClock = _settings.Current.Use24HourClock;
         _clock = new IranClockService();
         _calendar = new PersianCalendarEngine();
         _events = new EventsRepository(_calendar);
@@ -400,7 +405,7 @@ public partial class App : Application
         {
             _cachedTipHour = iranNow.Hour;
             _cachedTipMinute = iranNow.Minute;
-            string tipTime = PersianCalendarEngine.ToPersianDigits($"{iranNow.Hour:00}:{iranNow.Minute:00}");
+            string tipTime = PersianCalendarEngine.FormatClockTime(iranNow.Hour, iranNow.Minute);
             _cachedTooltip = $"وین‌گاه — {_cachedLongDate}\nتهران: {tipTime}";
         }
 
@@ -471,6 +476,8 @@ public partial class App : Application
     private void UpdateTaskbarClockText(DateTime iranNow, DateOnly iranToday, ShamsiDate s, string tooltip, bool compactText)
     {
         bool showSeconds = !compactText && _settings.Current.ShowSecondsOnTaskbar;
+        bool use24Hour = _settings.Current.Use24HourClock;
+        bool includePeriod = !compactText && !_taskbarWindow.IsVerticalMode;
         TaskbarDateFormat format = _settings.Current.TaskbarDateFormat;
 
         // Zero-allocation fast path when seconds are hidden and minute/date/layout have not changed
@@ -480,6 +487,8 @@ public partial class App : Application
             _cachedClockDate == iranToday &&
             _cachedClockCompact == compactText &&
             _cachedClockShowSeconds == showSeconds &&
+            _cachedClockUse24Hour == use24Hour &&
+            _cachedClockIncludePeriod == includePeriod &&
             _cachedClockDateFormat == format)
         {
             return;
@@ -492,6 +501,8 @@ public partial class App : Application
             _cachedClockDate == iranToday &&
             _cachedClockCompact == compactText &&
             _cachedClockShowSeconds == showSeconds &&
+            _cachedClockUse24Hour == use24Hour &&
+            _cachedClockIncludePeriod == includePeriod &&
             _cachedClockDateFormat == format)
         {
             return;
@@ -503,11 +514,13 @@ public partial class App : Application
         _cachedClockDate = iranToday;
         _cachedClockCompact = compactText;
         _cachedClockShowSeconds = showSeconds;
+        _cachedClockUse24Hour = use24Hour;
+        _cachedClockIncludePeriod = includePeriod;
         _cachedClockDateFormat = format;
 
         string timeText = showSeconds
-            ? PersianCalendarEngine.ToPersianDigits($"{iranNow.Hour:00}:{iranNow.Minute:00}:{iranNow.Second:00}")
-            : PersianCalendarEngine.ToPersianDigits($"{iranNow.Hour:00}:{iranNow.Minute:00}");
+            ? PersianCalendarEngine.FormatClockTime(iranNow.Hour, iranNow.Minute, iranNow.Second, includePeriod)
+            : PersianCalendarEngine.FormatClockTime(iranNow.Hour, iranNow.Minute, includePeriod: includePeriod);
 
         string dateText;
         if (compactText)
@@ -536,24 +549,32 @@ public partial class App : Application
             return;
         }
 
-        // Remember real FullHorizontal width for oscillation-free hysteresis across DPI scales
-        if (_taskbarWindow.CurrentDensity == TaskbarClockDensity.FullHorizontal && _taskbarWindow.ActualWidth >= 70)
+        // Remember real full horizontal widths for oscillation-free hysteresis across DPI scales & taskbar heights
+        if (_taskbarWindow.CurrentDensity is TaskbarClockDensity.FullHorizontal or TaskbarClockDensity.MediumHorizontal &&
+            _taskbarWindow.ActualWidth >= 70)
         {
             _lastFullHorizontalWidthDip = _taskbarWindow.ActualWidth;
+        }
+        else if (_taskbarWindow.CurrentDensity == TaskbarClockDensity.InlineFullHorizontal &&
+                 _taskbarWindow.ActualWidth >= 100)
+        {
+            _lastInlineFullWidthDip = _taskbarWindow.ActualWidth;
         }
 
         TaskbarPlacement placement = _taskbarPos.ComputePlacement(
             _lastFullHorizontalWidthDip,
             _settings.Current.TaskbarHorizontalOffset,
             _taskbarWindow.Handle,
-            _flyoutWindow?.Handle ?? IntPtr.Zero);
-        bool compactTextChanged = placement.IsCompactText != _lastPlacement.IsCompactText;
+            _flyoutWindow?.Handle ?? IntPtr.Zero,
+            _lastInlineFullWidthDip);
+        bool layoutChanged = placement.IsCompactText != _lastPlacement.IsCompactText ||
+                             placement.Density != _lastPlacement.Density;
         _lastPlacement = placement;
 
         if (placement.ShouldBeVisible)
         {
             _taskbarWindow.SetLayoutMode(placement.Density, placement.WidthDip);
-            if (compactTextChanged)
+            if (layoutChanged)
             {
                 DateTime iranNow = _clock.GetIranNow();
                 DateOnly iranToday = DateOnly.FromDateTime(iranNow);
@@ -700,6 +721,15 @@ public partial class App : Application
 
     private void OnAppSettingsChanged()
     {
+        PersianCalendarEngine.UsePersianDigits = _settings.Current.UsePersianDigits;
+        PersianCalendarEngine.Use24HourClock = _settings.Current.Use24HourClock;
+        // Invalidate cached tick strings & measured widths so digit/clock/date format changes apply cleanly
+        _cachedTickDate = default;
+        _cachedTipMinute = -1;
+        _cachedClockMinute = -1;
+        _lastFullHorizontalWidthDip = 88;
+        _lastInlineFullWidthDip = 148;
+
         ShamsiDate s = _calendar.ToShamsi(_clock.GetIranToday());
         _themes.ApplyTheme(_settings.Current, s.Month);
         _flyoutWindow?.ApplySeasonalEffectConfig();

@@ -66,9 +66,10 @@ public sealed class IranClockService
 
         string sign = diff.TotalMinutes > 0 ? "+" : "−";
         TimeSpan abs = diff.Duration();
-        string formatted = abs.Minutes == 0
-            ? $"{sign}{PersianCalendarEngine.ToPersianDigits(abs.Hours.ToString())} ساعت"
-            : $"{sign}{PersianCalendarEngine.ToPersianDigits(abs.Hours.ToString())}:{PersianCalendarEngine.ToPersianDigits(abs.Minutes.ToString("00"))}";
-        return $"{formatted} از ساعت محلی";
+        // Embed signed offset LTR (UAX #9 LRE+LRM..PDF) so '+'/'−' stays strictly to the left of digits in WPF RTL TextBlock
+        string signedNum = abs.Minutes == 0
+            ? $"\u202A\u200E{sign}{PersianCalendarEngine.ToPersianDigits(abs.Hours.ToString())}\u200E\u202C ساعت"
+            : $"\u202A\u200E{sign}{PersianCalendarEngine.ToPersianDigits(abs.Hours.ToString())}:{PersianCalendarEngine.ToPersianDigits(abs.Minutes.ToString("00"))}\u200E\u202C";
+        return $"{signedNum} از ساعت محلی";
     }
 }

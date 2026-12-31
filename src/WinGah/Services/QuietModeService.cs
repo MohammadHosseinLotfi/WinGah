@@ -43,7 +43,7 @@ public sealed class QuietModeService
             if (utcNow < untilUtc)
             {
                 DateTime untilIran = DateTime.SpecifyKind(untilUtc, DateTimeKind.Utc) + IranUtcOffset;
-                string timeStr = PersianCalendarEngine.ToPersianDigits($"{untilIran.Hour:00}:{untilIran.Minute:00}");
+                string timeStr = PersianCalendarEngine.FormatClockTime(untilIran.Hour, untilIran.Minute);
                 return new QuietModeState(true, QuietModeReason.ManualTimed, $"تا {timeStr} تهران", untilIran);
             }
 
@@ -72,7 +72,7 @@ public sealed class QuietModeService
 
             if (IsWithinQuietHours(nowT, startT, endT))
             {
-                string endStr = PersianCalendarEngine.ToPersianDigits($"{endT.Hour:00}:{endT.Minute:00}");
+                string endStr = PersianCalendarEngine.FormatClockTime(endT.Hour, endT.Minute);
                 return new QuietModeState(true, QuietModeReason.ScheduledQuietHours, $"ساعات سکوت (تا {endStr})");
             }
         }

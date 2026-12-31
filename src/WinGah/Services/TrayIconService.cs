@@ -37,6 +37,7 @@ public sealed class TrayIconService : IDisposable
     private IntPtr _currentIcon = IntPtr.Zero;
     private bool _added;
     private int _lastDay = -1;
+    private bool _lastUsePersianDigits = true;
     private string _lastAccent = "";
     private string _lastTip = "";
 
@@ -94,7 +95,10 @@ public sealed class TrayIconService : IDisposable
 
     public void Update(int shamsiDay, string accentHex, string tooltip)
     {
-        bool iconChanged = shamsiDay != _lastDay || !string.Equals(accentHex, _lastAccent, StringComparison.OrdinalIgnoreCase);
+        bool usePersian = PersianCalendarEngine.UsePersianDigits;
+        bool iconChanged = shamsiDay != _lastDay ||
+                           usePersian != _lastUsePersianDigits ||
+                           !string.Equals(accentHex, _lastAccent, StringComparison.OrdinalIgnoreCase);
         bool tipChanged = !string.Equals(tooltip, _lastTip, StringComparison.Ordinal);
 
         if (!iconChanged && !tipChanged && _added) return;
@@ -110,6 +114,7 @@ public sealed class TrayIconService : IDisposable
                     NativeMethods.DestroyIcon(old);
             }
             _lastDay = shamsiDay;
+            _lastUsePersianDigits = usePersian;
             _lastAccent = accentHex;
         }
 

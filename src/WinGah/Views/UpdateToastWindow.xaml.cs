@@ -41,7 +41,7 @@ public partial class UpdateToastWindow : Window
         string verFa = PersianCalendarEngine.ToPersianDigits(release.TagName.TrimStart('v', 'V'));
         UpdateTitleText.Text = $"نسخه جدید {verFa} منتشر شد";
         UpdateSubtitleText.Text = string.IsNullOrWhiteSpace(release.ReleaseNotes)
-            ? "نسخه جدید با بهبودها و قابلیت‌های تازه روی گیت‌هاب آماده نصب است."
+            ? "نسخه جدید روی گیت‌هاب آماده نصب است"
             : release.ReleaseNotes;
         UpdateVersionPill.Text = release.TagName;
 
@@ -99,7 +99,7 @@ public partial class UpdateToastWindow : Window
         ActionsGrid.IsEnabled = false;
         DownloadProgressPanel.Visibility = Visibility.Visible;
         ProgressLabelText.Text = "در حال دانلود نسخه جدید...";
-        ProgressPercentText.Text = "۰٪";
+        ProgressPercentText.Text = $"{PersianCalendarEngine.ToPersianDigits(0)}٪";
 
         double maxBarW = Math.Max(100, ActualWidth - 54);
         var progress = new Progress<double>(pct =>

@@ -19,15 +19,15 @@
         Deactivated="OnWindowDeactivated"
         PreviewKeyDown="OnWindowPreviewKeyDown">
 
-    <!-- Outer transparent host: Column 0 (Right in RTL) = Main Card (368px), Column 2 (Left in RTL) = Collapsible Side Event Card (298px) -->
-    <Grid x:Name="RootHost" Margin="14" Background="{x:Null}">
+    <!-- Outer transparent host: Column 0 (Right in RTL) = Main Card (386px), Column 2 (Left in RTL) = Collapsible Side Event Card (300px) -->
+    <Grid x:Name="RootHost" Margin="12" Background="{x:Null}">
         <Grid.RenderTransform>
             <TranslateTransform x:Name="FlyoutSlideTransform" Y="0"/>
         </Grid.RenderTransform>
 
         <Grid.ColumnDefinitions>
             <ColumnDefinition x:Name="RightSlotCol" Width="386"/>
-            <ColumnDefinition Width="10"/>
+            <ColumnDefinition Width="12"/>
             <ColumnDefinition x:Name="LeftSlotCol" Width="300"/>
         </Grid.ColumnDefinitions>
 
@@ -41,7 +41,7 @@
             <Grid>
                 <!-- Static shadow & glass backdrop sibling: DropShadowEffect is NEVER re-blurred by clock ticks or seasonal particles! -->
                 <Border x:Name="MainCardShadowBorder"
-                        CornerRadius="18"
+                        CornerRadius="16"
                         Background="{DynamicResource WindowBgBrush}"
                         IsHitTestVisible="False">
                     <Border.Effect>
@@ -50,69 +50,39 @@
                 </Border>
 
                 <!-- Crisp content layer with NO Effect ancestor (full ClearType sharpness & zero per-frame shadow re-rasterization) -->
-                <Border CornerRadius="18"
+                <Border CornerRadius="16"
                         BorderThickness="1"
                         BorderBrush="{DynamicResource CardBorderBrush}"
                         Background="Transparent">
                     <Grid x:Name="MainClipGrid" SizeChanged="OnMainClipGridSizeChanged">
-                <!-- Ambient Seasonal Dual Radial Glows -->
-                <Ellipse Width="280" Height="280"
-                         HorizontalAlignment="Left" VerticalAlignment="Top"
-                         Margin="-90,-100,0,0" IsHitTestVisible="False">
-                    <Ellipse.Fill>
-                        <RadialGradientBrush>
-                            <GradientStop Color="{DynamicResource GlowColor1}" Offset="0"/>
-                            <GradientStop Color="#00000000" Offset="1"/>
-                        </RadialGradientBrush>
-                    </Ellipse.Fill>
-                </Ellipse>
-
-                <Ellipse Width="260" Height="260"
-                         HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                         Margin="0,0,-80,-90" IsHitTestVisible="False">
-                    <Ellipse.Fill>
-                        <RadialGradientBrush>
-                            <GradientStop Color="{DynamicResource GlowColor2}" Offset="0"/>
-                            <GradientStop Color="#00000000" Offset="1"/>
-                        </RadialGradientBrush>
-                    </Ellipse.Fill>
-                </Ellipse>
-
                 <!-- GPU Seasonal Particle Layer (soft opacity so text is always 100% legible, 0% CPU when closed) -->
                 <controls:SeasonalEffectsCanvas x:Name="SeasonalEffects" Opacity="0.52" IsHitTestVisible="False"/>
 
-                <!-- Top subtle glass specular rim -->
-                <Border Height="1" VerticalAlignment="Top" Margin="18,0"
-                        Background="{DynamicResource InnerHighlightBrush}" IsHitTestVisible="False"/>
-
                 <!-- Main Vertical Content -->
-                <DockPanel Margin="16,12,16,14">
+                <DockPanel Margin="16,12,16,12">
 
                     <!-- TOP NAV BAR -->
-                    <Grid DockPanel.Dock="Top" Margin="0,0,0,11">
+                    <Grid DockPanel.Dock="Top" Margin="0,0,0,12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
 
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Border Width="7" Height="7" CornerRadius="4"
-                                    Background="{DynamicResource AccentBrush}"
-                                    Margin="0,0,7,0" VerticalAlignment="Center"/>
                             <TextBlock Text="وین‌گاه"
-                                       FontSize="14"
-                                       FontWeight="Bold"
+                                       FontSize="15"
+                                       FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                        VerticalAlignment="Center"/>
                             <Button Style="{StaticResource SoftPillButton}"
                                     Margin="8,0,0,0"
-                                    Padding="7,2.5"
+                                    Padding="8,4"
                                     BorderThickness="0"
                                     ToolTip="تغییر تم و افکت فصلی"
                                     Click="OnNavThemeSettings">
                                 <TextBlock x:Name="ActiveThemeBadgeText"
                                            Text="زمستان برفی"
-                                           FontSize="11"
+                                           FontSize="12"
                                            Foreground="{DynamicResource TextSecondaryBrush}"/>
                             </Button>
                         </StackPanel>
@@ -120,54 +90,58 @@
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                             <!-- Tab 0: Calendar -->
                             <Button x:Name="NavCalendarBtn" Style="{StaticResource IconPillButton}"
-                                    ToolTip="تقویم و ساعت ایران" Click="OnNavCalendar" Margin="1.5,0">
-                                <Path Width="14.5" Height="14.5" Stretch="Uniform"
+                                    ToolTip="تقویم و ساعت ایران" Click="OnNavCalendar" Margin="2,0">
+                                <Path Width="15" Height="15" Stretch="Uniform"
                                       Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                      StrokeThickness="1.65" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                      StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                                       Data="M3,5.5 H17 V17.5 H3 Z M3,9.5 H17 M7,2.8 V5.5 M13,2.8 V5.5"/>
                             </Button>
 
                             <!-- Tab 4: Notes & Reminders -->
                             <Button x:Name="NavNotesBtn" Style="{StaticResource IconPillButton}"
-                                    ToolTip="یادداشت‌ها و یادآورها (به وقت تهران)" Click="OnNavNotes" Margin="1.5,0">
-                                <Grid Width="18" Height="18">
-                                    <Path Width="14.5" Height="14.5" Stretch="Uniform"
+                                    ToolTip="یادداشت‌ها و یادآورها (به وقت تهران)" Click="OnNavNotes" Margin="2,0">
+                                <Grid Width="20" Height="20">
+                                    <Path Width="15" Height="15" Stretch="Uniform"
                                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                           StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                                           Data="M10,3 A4.8,4.8 0 0 0 5.2,7.8 V11.5 L3.8,13.5 H16.2 L14.8,11.5 V7.8 A4.8,4.8 0 0 0 10,3 Z M8.5,16 A1.6,1.6 0 0 0 11.5,16"/>
                                     <Ellipse x:Name="NavNotesBadgeDot"
-                                             Width="5.5" Height="5.5"
+                                             Width="7.5" Height="7.5"
                                              Fill="#FBBF24"
+                                             Stroke="{DynamicResource WindowBgBrush}"
+                                             StrokeThickness="1.5"
                                              HorizontalAlignment="Right"
                                              VerticalAlignment="Top"
-                                             Margin="0,0.5,0.5,0"
+                                             Margin="0,-1,-1,0"
                                              Visibility="Collapsed"/>
                                 </Grid>
                             </Button>
 
                             <!-- Tab 1: Unified Date Tools (Converter • Age • Difference) -->
                             <Button x:Name="NavToolsBtn" Style="{StaticResource IconPillButton}"
-                                    ToolTip="ابزارهای تاریخ (تبدیل • محاسبه سن • تفاضل)" Click="OnNavTools" Margin="1.5,0">
-                                <Path Width="14.5" Height="14.5" Stretch="Uniform"
+                                    ToolTip="ابزارهای تاریخ (تبدیل • محاسبه سن • تفاضل)" Click="OnNavTools" Margin="2,0">
+                                <Path Width="15" Height="15" Stretch="Uniform"
                                       Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                      StrokeThickness="1.65" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                      StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                                       Data="M4,7 H16 M13,4 L16,7 L13,10 M16,13 H4 M7,10 L4,13 L7,16"/>
                             </Button>
 
                             <!-- Tab 3: Settings (Authentic Notched Gear/Cog Icon + Update Badge Dot!) -->
                             <Button x:Name="NavSettingsBtn" Style="{StaticResource IconPillButton}"
-                                    ToolTip="تنظیمات" Click="OnNavSettings" Margin="1.5,0,0,0">
-                                <Grid Width="18" Height="18">
+                                    ToolTip="تنظیمات" Click="OnNavSettings" Margin="2,0,0,0">
+                                <Grid Width="20" Height="20">
                                     <Path Width="15" Height="15" Stretch="Uniform"
                                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                           StrokeThickness="1.6" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                           Data="M12,15 A3,3 0 1 0 12,9 A3,3 0 1 0 12,15 Z M19.4,15 A1.65,1.65 0 0 0 19.73,16.82 L19.79,16.88 A2,2 0 1 1 16.96,19.71 L16.9,19.65 A1.65,1.65 0 0 0 15.08,19.32 A1.65,1.65 0 0 0 14.08,20.83 V21 A2,2 0 1 1 10.08,21 V20.91 A1.65,1.65 0 0 0 9,19.4 A1.65,1.65 0 0 0 7.18,19.73 L7.12,19.79 A2,2 0 1 1 4.29,16.96 L4.35,16.9 A1.65,1.65 0 0 0 4.68,15.08 A1.65,1.65 0 0 0 3.17,14.08 H3 A2,2 0 1 1 3,10.08 H3.09 A1.65,1.65 0 0 0 4.6,9 A1.65,1.65 0 0 0 4.27,7.18 L4.21,7.12 A2,2 0 1 1 7.04,4.29 L7.1,4.35 A1.65,1.65 0 0 0 8.92,4.68 H9 A1.65,1.65 0 0 0 9.92,3.17 V3 A2,2 0 1 1 13.92,3 V3.09 A1.65,1.65 0 0 0 14.92,4.6 A1.65,1.65 0 0 0 16.74,4.27 L16.8,4.21 A2,2 0 1 1 19.63,7.04 L19.57,7.1 A1.65,1.65 0 0 0 19.24,8.92 V9 A1.65,1.65 0 0 0 20.75,9.92 H20.92 A2,2 0 1 1 20.92,13.92 H20.83 A1.65,1.65 0 0 0 19.4,15 Z"/>
                                     <Ellipse x:Name="NavSettingsBadgeDot"
-                                             Width="6" Height="6"
+                                             Width="7.5" Height="7.5"
                                              Fill="#34D399"
+                                             Stroke="{DynamicResource WindowBgBrush}"
+                                             StrokeThickness="1.5"
                                              HorizontalAlignment="Right"
                                              VerticalAlignment="Top"
-                                             Margin="0,0,0,0"
+                                             Margin="0,-1,-1,0"
                                              Visibility="Collapsed"/>
                                 </Grid>
                             </Button>
@@ -182,11 +156,11 @@
 
                             <!-- HERO LIVE IRAN CLOCK CARD -->
                             <Border DockPanel.Dock="Top"
-                                    CornerRadius="14"
+                                    CornerRadius="12"
                                     Background="{DynamicResource SurfaceBgBrush}"
                                     BorderBrush="{DynamicResource SubtleBorderBrush}"
                                     BorderThickness="1"
-                                    Padding="14,9,14,9"
+                                    Padding="16,10,16,10"
                                     Margin="0,0,0,8">
                                 <Grid>
                                     <Grid.RowDefinitions>
@@ -206,7 +180,7 @@
                                                 <Path x:Name="DayNightIcon"
                                                       Width="15" Height="15" Stretch="Uniform"
                                                       Fill="{DynamicResource AccentBrush}"
-                                                      Margin="0,0,7,0" VerticalAlignment="Center"
+                                                      Margin="0,0,8,0" VerticalAlignment="Center"
                                                       Data="M12,3 A7.5,7.5 0 1 0 19.5,14.5 A6,6 0 1 1 12,3 Z"/>
                                                 <TextBlock x:Name="IranPhaseText"
                                                            Text="شب در تهران"
@@ -217,13 +191,13 @@
                                             </StackPanel>
 
                                             <TextBlock x:Name="LocalOffsetDiffText"
-                                                       Text="+۲:۳۰ از ساعت محلی"
+                                                       Text="&#x202A;&#x200E;+۲:۳۰&#x200E;&#x202C; از ساعت محلی"
                                                        FontSize="12"
-                                                       Margin="0,3,0,0"
+                                                       Margin="0,4,0,0"
                                                        Foreground="{DynamicResource TextMutedBrush}"/>
                                         </StackPanel>
 
-                                        <!-- Left side: Crisp live Tehran digital clock -->
+                                        <!-- Left side: Crisp live Tehran digital clock (Tabular figures for zero jitter) -->
                                         <StackPanel Grid.Column="1"
                                                     Orientation="Horizontal"
                                                     FlowDirection="LeftToRight"
@@ -232,27 +206,38 @@
                                                        Text="۱۷:۳۲"
                                                        FontSize="34"
                                                        FontWeight="Bold"
+                                                       Typography.NumeralAlignment="Tabular"
                                                        LineHeight="34"
                                                        LineStackingStrategy="BlockLineHeight"
                                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                                        VerticalAlignment="Bottom"/>
-                                            <Border CornerRadius="6"
-                                                    Background="{DynamicResource AccentSoftBrush}"
-                                                    Padding="4.5,1.5"
-                                                    Margin="4,0,0,4"
-                                                    VerticalAlignment="Bottom">
-                                                <TextBlock x:Name="HeroClockSecText"
-                                                           Text="۱۵"
-                                                           FontSize="13"
-                                                           FontWeight="Bold"
-                                                           Foreground="{DynamicResource AccentBrush}"/>
-                                            </Border>
+                                            <StackPanel VerticalAlignment="Bottom" Margin="5,0,0,4">
+                                                <TextBlock x:Name="HeroClockPeriodText"
+                                                           Text="ب.ظ"
+                                                           FontSize="10.5"
+                                                           FontWeight="SemiBold"
+                                                           HorizontalAlignment="Center"
+                                                           Margin="0,0,0,1.5"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           Visibility="Collapsed"/>
+                                                <Border CornerRadius="6"
+                                                        Background="{DynamicResource AccentSoftBrush}"
+                                                        Padding="5,2"
+                                                        HorizontalAlignment="Center">
+                                                    <TextBlock x:Name="HeroClockSecText"
+                                                               Text="۱۵"
+                                                               FontSize="13"
+                                                               FontWeight="SemiBold"
+                                                               Typography.NumeralAlignment="Tabular"
+                                                               Foreground="{DynamicResource AccentBrush}"/>
+                                                </Border>
+                                            </StackPanel>
                                         </StackPanel>
                                     </Grid>
 
                                     <!-- Clickable Today date bar (DEAD-FLUSH RIGHT + 1-click copy!) -->
                                     <Border Grid.Row="1"
-                                            Margin="0,10,0,0"
+                                            Margin="0,8,0,0"
                                             Padding="0,8,0,0"
                                             BorderThickness="0,1,0,0"
                                             BorderBrush="{DynamicResource SubtleBorderBrush}">
@@ -316,8 +301,8 @@
                             <Button x:Name="MainPrayerStripBtn"
                                     DockPanel.Dock="Top"
                                     Style="{StaticResource SoftPillButton}"
-                                    Margin="0,0,0,9"
-                                    Padding="10,5"
+                                    Margin="0,0,0,8"
+                                    Padding="12,6"
                                     HorizontalContentAlignment="Stretch"
                                     ToolTip="کلیک برای مشاهده اوقات شرعی کامل امروز"
                                     Click="OnMainPrayerStripClicked">
@@ -328,27 +313,28 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Path Width="11.5" Height="11.5" Stretch="Uniform" Margin="0,0,6,0"
+                                        <Path Width="12" Height="12" Stretch="Uniform" Margin="0,0,8,0"
                                               Fill="{DynamicResource AccentBrush}"
                                               Data="M12.5,2.5 A7.5,7.5 0 1 0 18.2,14.6 A6.1,6.1 0 1 1 12.5,2.5 Z"/>
                                         <TextBlock x:Name="MainNextPrayerText"
                                                    Text="اذان مغرب ۱۷:۱۹"
                                                    FontSize="13"
                                                    FontWeight="SemiBold"
+                                                   Typography.NumeralAlignment="Tabular"
                                                    Foreground="{DynamicResource TextPrimaryBrush}"
                                                    VerticalAlignment="Center"/>
                                     </StackPanel>
                                     <TextBlock x:Name="MainNextPrayerCountdownText"
                                                Grid.Column="2"
                                                Text="۲ ساعت و ۴۰ دقیقه مانده"
-                                               FontSize="11"
-                                               Foreground="{DynamicResource AccentBrush}"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
                                                VerticalAlignment="Center"/>
                                 </Grid>
                             </Button>
 
                             <!-- MONTH NAVIGATION HEADER (arrows point cleanly OUTWARD in RTL: › right for prev, ‹ left for next!) -->
-                            <Grid DockPanel.Dock="Top" Margin="2,0,2,7">
+                            <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
@@ -377,7 +363,7 @@
                                             <TextBlock x:Name="CurrentMonthYearText"
                                                        Text="دی ۱۴۰۵"
                                                        FontSize="16"
-                                                       FontWeight="Bold"
+                                                       FontWeight="SemiBold"
                                                        Foreground="{DynamicResource TextPrimaryBrush}"/>
                                             <Path Width="8" Height="5" Stretch="Uniform"
                                                   Margin="6,2,0,0"
@@ -429,9 +415,9 @@
                             <TextBlock DockPanel.Dock="Bottom"
                                        x:Name="CalendarFooterHintText"
                                        Text="برای مشاهده مناسبت‌ها و کپی تاریخ، روی هر روز کلیک کنید"
-                                       FontSize="11"
+                                       FontSize="12"
                                        HorizontalAlignment="Center"
-                                       Margin="0,5,0,0"
+                                       Margin="0,4,0,0"
                                        Foreground="{DynamicResource TextMutedBrush}"/>
 
                             <!-- CALENDAR GRID + QUICK MONTH/YEAR PICKER OVERLAY -->
@@ -439,7 +425,7 @@
                                 <!-- Normal Monthly Grid -->
                                 <DockPanel x:Name="MonthGridContainer">
                                     <!-- Weekday header (crisp Windows 11 clarity) -->
-                                    <UniformGrid DockPanel.Dock="Top" Columns="7" Margin="0,0,0,5">
+                                    <UniformGrid DockPanel.Dock="Top" Columns="7" Margin="0,0,0,4">
                                         <TextBlock Text="ش" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
                                         <TextBlock Text="ی" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
                                         <TextBlock Text="د" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
@@ -1063,8 +1049,8 @@
 
                                     <!-- ========== SUB-TAB 0: APPEARANCE & TASKBAR ========== -->
                                     <StackPanel x:Name="SettingsAppearancePanel" Visibility="Visible">
-                                        <TextBlock Text="پالت رنگی و تم فصلی" FontSize="13" FontWeight="Bold"
-                                                   Foreground="{DynamicResource AccentBrush}" Margin="2,0,0,4"/>
+                                        <TextBlock Text="پالت رنگی و تم فصلی" FontSize="12" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="2,0,0,4"/>
 
                                         <UniformGrid Columns="3" Margin="0,0,0,5">
                                             <Button x:Name="ThemeAutoBtn" Style="{StaticResource SoftPillButton}" Margin="2" Padding="6,4" Click="OnSelectThemeAuto">
@@ -1146,21 +1132,45 @@
                                             </Button>
                                         </UniformGrid>
 
-                                        <Border CornerRadius="12" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="11,7" Margin="0,0,0,7">
+                                        <Border CornerRadius="12" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="12,6" Margin="0,0,0,6">
                                             <StackPanel>
-                                                <Grid Margin="0,0,0,5.5">
+                                                <Grid Margin="0,0,0,5">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*"/>
                                                         <ColumnDefinition Width="Auto"/>
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock Grid.Column="0" Text="حالت روشنایی پایه" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                                     <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                                        <Button x:Name="AppearSysBtn" Style="{StaticResource SoftPillButton}" Content="ویندوز" Padding="8,2.5" FontSize="12" Margin="0,0,4,0" Click="OnSelectAppearSystem"/>
-                                                        <Button x:Name="AppearDarkBtn" Style="{StaticResource SoftPillButton}" Content="تیره" Padding="8,2.5" FontSize="12" Margin="0,0,4,0" Click="OnSelectAppearDark"/>
-                                                        <Button x:Name="AppearLightBtn" Style="{StaticResource SoftPillButton}" Content="روشن" Padding="8,2.5" FontSize="12" Click="OnSelectAppearLight"/>
+                                                        <Button x:Name="AppearSysBtn" Style="{StaticResource SoftPillButton}" Content="ویندوز" Padding="8,3" FontSize="12" Margin="0,0,4,0" Click="OnSelectAppearSystem"/>
+                                                        <Button x:Name="AppearDarkBtn" Style="{StaticResource SoftPillButton}" Content="تیره" Padding="8,3" FontSize="12" Margin="0,0,4,0" Click="OnSelectAppearDark"/>
+                                                        <Button x:Name="AppearLightBtn" Style="{StaticResource SoftPillButton}" Content="روشن" Padding="8,3" FontSize="12" Click="OnSelectAppearLight"/>
                                                     </StackPanel>
                                                 </Grid>
-                                                <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,5.5"/>
+                                                <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,5"/>
+                                                <Grid Margin="0,0,0,5">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="نمایش اعداد" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                                        <Button x:Name="DigitsPersianBtn" Style="{StaticResource SoftPillButton}" Content="فارسی (۱۲۳)" Padding="8,3" FontSize="12" Margin="0,0,4,0" Click="OnSelectDigitsPersian"/>
+                                                        <Button x:Name="DigitsLatinBtn" Style="{StaticResource SoftPillButton}" Content="لاتین (123)" Padding="8,3" FontSize="12" Click="OnSelectDigitsLatin"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                                <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,5"/>
+                                                <Grid Margin="0,0,0,5">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="فرمت ساعت" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                                        <Button x:Name="Clock24Btn" Style="{StaticResource SoftPillButton}" Content="۲۴ ساعته" Padding="8,3" FontSize="12" Margin="0,0,4,0" Click="OnSelectClock24"/>
+                                                        <Button x:Name="Clock12Btn" Style="{StaticResource SoftPillButton}" Content="۱۲ ساعته" Padding="8,3" FontSize="12" Click="OnSelectClock12"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                                <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,5"/>
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*"/>
@@ -1172,12 +1182,12 @@
                                             </StackPanel>
                                         </Border>
 
-                                        <TextBlock Text="نوار ساعت روی تسکبار" FontSize="13" FontWeight="Bold"
-                                                   Foreground="{DynamicResource AccentBrush}" Margin="2,0,0,4"/>
+                                        <TextBlock Text="نوار ساعت روی تسکبار" FontSize="12" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="2,0,0,4"/>
 
-                                        <Border CornerRadius="12" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="11,7" Margin="0,0,0,2">
+                                        <Border CornerRadius="12" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="12,6" Margin="0,0,0,4">
                                             <StackPanel>
-                                                <Grid Margin="0,0,0,5.5">
+                                                <Grid Margin="0,0,0,5">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*"/>
                                                         <ColumnDefinition Width="Auto"/>
@@ -1185,8 +1195,8 @@
                                                     <TextBlock Grid.Column="0" Text="نمایش ساعت ایران روی تسکبار" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                                     <CheckBox x:Name="TaskbarWidgetToggle" Grid.Column="1" Style="{StaticResource FluentToggleSwitch}" Click="OnSettingToggled"/>
                                                 </Grid>
-                                                <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,5.5"/>
-                                                <Grid Margin="0,0,0,5.5">
+                                                <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,5"/>
+                                                <Grid Margin="0,0,0,5">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*"/>
                                                         <ColumnDefinition Width="Auto"/>
@@ -1194,14 +1204,14 @@
                                                     <TextBlock Grid.Column="0" Text="نمایش ثانیه روی تسکبار" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                                     <CheckBox x:Name="TaskbarSecondsToggle" Grid.Column="1" Style="{StaticResource FluentToggleSwitch}" Click="OnSettingToggled"/>
                                                 </Grid>
-                                                <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,5.5"/>
+                                                <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,5"/>
                                                 <TextBlock Text="فرمت تاریخ روی تسکبار" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4"/>
-                                                <UniformGrid Columns="3" Margin="0,0,0,6">
-                                                    <Button x:Name="FmtNumericBtn" Style="{StaticResource SoftPillButton}" Content="۱۴۰۵/۱۰/۱۰" FontSize="11.5" Padding="3,4" Margin="2,0" Click="OnSelectFmtNumeric"/>
-                                                    <Button x:Name="FmtShortBtn" Style="{StaticResource SoftPillButton}" Content="۱۰ دی ۱۴۰۵" FontSize="11.5" Padding="3,4" Margin="2,0" Click="OnSelectFmtShort"/>
-                                                    <Button x:Name="FmtWeekdayBtn" Style="{StaticResource SoftPillButton}" Content="چهارشنبه ۱۰ دی" FontSize="11.5" Padding="3,4" Margin="2,0" Click="OnSelectFmtWeekday"/>
+                                                <UniformGrid Columns="3" Margin="0,0,0,5">
+                                                    <Button x:Name="FmtNumericBtn" Style="{StaticResource SoftPillButton}" Content="۱۴۰۵/۱۰/۱۰" FontSize="12" Padding="4,3.5" Margin="2,0" Click="OnSelectFmtNumeric"/>
+                                                    <Button x:Name="FmtShortBtn" Style="{StaticResource SoftPillButton}" Content="۱۰ دی ۱۴۰۵" FontSize="12" Padding="4,3.5" Margin="2,0" Click="OnSelectFmtShort"/>
+                                                    <Button x:Name="FmtWeekdayBtn" Style="{StaticResource SoftPillButton}" Content="چهارشنبه ۱۰ دی" FontSize="11.5" Padding="4,3.5" Margin="2,0" Click="OnSelectFmtWeekday"/>
                                                 </UniformGrid>
-                                                <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,5.5"/>
+                                                <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,5"/>
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*"/>
@@ -1211,7 +1221,7 @@
                                                     <Border Grid.Column="1" CornerRadius="8" Background="{DynamicResource InputBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="2">
                                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                             <Button Style="{StaticResource StepperTinyButton}" Content="−" Click="OnOffsetMinus"/>
-                                                            <TextBlock x:Name="TaskbarOffsetText" Text="4 px" FlowDirection="LeftToRight" FontSize="12" Width="40" TextAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                            <TextBlock x:Name="TaskbarOffsetText" Text="۴ پیکسل" FontSize="12" Width="52" TextAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                                             <Button Style="{StaticResource StepperTinyButton}" Content="+" Click="OnOffsetPlus"/>
                                                         </StackPanel>
                                                     </Border>
@@ -1222,12 +1232,12 @@
 
                                     <!-- ========== SUB-TAB 1: CALENDAR & PRAYER TIMES ========== -->
                                     <StackPanel x:Name="SettingsCalendarPanel" Visibility="Collapsed">
-                                        <TextBlock Text="مناسبت‌ها و تقویم قمری" FontSize="13" FontWeight="Bold"
-                                                   Foreground="{DynamicResource AccentBrush}" Margin="2,0,0,6"/>
+                                        <TextBlock Text="مناسبت‌ها و تقویم قمری" FontSize="12" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="2,0,0,8"/>
 
-                                        <Border CornerRadius="12" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="11,8.5" Margin="0,0,0,9">
+                                        <Border CornerRadius="12" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="12,8" Margin="0,0,0,12">
                                             <StackPanel>
-                                                <Grid Margin="0,0,0,7">
+                                                <Grid Margin="0,0,0,8">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*"/>
                                                         <ColumnDefinition Width="Auto"/>
@@ -1235,8 +1245,8 @@
                                                     <TextBlock Grid.Column="0" Text="نمایش مناسبت‌های ایران باستان" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                                     <CheckBox x:Name="AncientEventsToggle" Grid.Column="1" Style="{StaticResource FluentToggleSwitch}" Click="OnSettingToggled"/>
                                                 </Grid>
-                                                <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,7"/>
-                                                <Grid Margin="0,0,0,7">
+                                                <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,8"/>
+                                                <Grid Margin="0,0,0,8">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*"/>
                                                         <ColumnDefinition Width="Auto"/>
@@ -1244,7 +1254,7 @@
                                                     <TextBlock Grid.Column="0" Text="نمایش مناسبت‌های جهانی" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                                     <CheckBox x:Name="IntlEventsToggle" Grid.Column="1" Style="{StaticResource FluentToggleSwitch}" Click="OnSettingToggled"/>
                                                 </Grid>
-                                                <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,7"/>
+                                                <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,8"/>
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*"/>
@@ -1252,12 +1262,12 @@
                                                     </Grid.ColumnDefinitions>
                                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
                                                         <TextBlock Text="تنظیم اختلاف روز قمری" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                                        <TextBlock Text="در صورت تفاوت رؤیت هلال ماه (±۱ روز)" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="0,1,0,0"/>
+                                                        <TextBlock Text="در صورت تفاوت رؤیت هلال ماه (±۱ روز)" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0"/>
                                                     </StackPanel>
                                                     <Border Grid.Column="1" CornerRadius="8" Background="{DynamicResource InputBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="2" VerticalAlignment="Center">
                                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                             <Button Style="{StaticResource StepperTinyButton}" Content="−" Click="OnHijriMinus"/>
-                                                            <TextBlock x:Name="HijriOffsetText" Text="۰ روز" FontSize="12" Width="42" TextAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                            <TextBlock x:Name="HijriOffsetText" Text="۰ روز" FontSize="12" Width="44" TextAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                                             <Button Style="{StaticResource StepperTinyButton}" Content="+" Click="OnHijriPlus"/>
                                                         </StackPanel>
                                                     </Border>
@@ -1265,10 +1275,10 @@
                                             </StackPanel>
                                         </Border>
 
-                                        <TextBlock Text="اوقات شرعی" FontSize="13" FontWeight="Bold"
-                                                   Foreground="{DynamicResource AccentBrush}" Margin="2,0,0,6"/>
+                                        <TextBlock Text="اوقات شرعی" FontSize="12" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="2,0,0,8"/>
 
-                                        <Border CornerRadius="12" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="11,8.5" Margin="0,0,0,2">
+                                        <Border CornerRadius="12" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="12,8" Margin="0,0,0,4">
                                             <StackPanel>
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
@@ -1393,12 +1403,12 @@
 
                                     <!-- ========== SUB-TAB 2: NOTIFICATIONS & QUIET MODE ========== -->
                                     <StackPanel x:Name="SettingsAlertsPanel" Visibility="Collapsed">
-                                        <TextBlock Text="اعلان‌ها و صدا" FontSize="13" FontWeight="Bold"
-                                                   Foreground="{DynamicResource AccentBrush}" Margin="2,0,0,6"/>
+                                        <TextBlock Text="اعلان‌ها و صدا" FontSize="12" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="2,0,0,8"/>
 
-                                        <Border CornerRadius="12" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="11,8.5" Margin="0,0,0,9">
+                                        <Border CornerRadius="12" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="12,8" Margin="0,0,0,12">
                                             <StackPanel>
-                                                <Grid Margin="0,0,0,7">
+                                                <Grid Margin="0,0,0,8">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*"/>
                                                         <ColumnDefinition Width="Auto"/>
@@ -1406,7 +1416,7 @@
                                                     <TextBlock Grid.Column="0" Text="پخش صدای اعلان یادآورها" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                                     <CheckBox x:Name="ReminderSoundToggle" Grid.Column="1" Style="{StaticResource FluentToggleSwitch}" Click="OnSettingToggled"/>
                                                 </Grid>
-                                                <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,7"/>
+                                                <Border Height="1" Background="{DynamicResource SubtleBorderBrush}" Margin="0,0,0,8"/>
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*"/>
@@ -1414,11 +1424,11 @@
                                                     </Grid.ColumnDefinitions>
                                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
                                                         <TextBlock Text="اعلان هنگام اذان صبح، ظهر و مغرب" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                                        <TextBlock Text="کاملاً هماهنگ با حالت مزاحم نشو" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="0,1,0,0"/>
+                                                        <TextBlock Text="هماهنگ با حالت مزاحم نشو" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0"/>
                                                     </StackPanel>
                                                     <CheckBox x:Name="AdhanNotifyToggle" Grid.Column="1" Style="{StaticResource FluentToggleSwitch}" Click="OnPrayerSettingToggled"/>
                                                 </Grid>
-                                                <Grid x:Name="AdhanSoundRow" Visibility="Collapsed" Margin="0,7,0,0">
+                                                <Grid x:Name="AdhanSoundRow" Visibility="Collapsed" Margin="0,8,0,0">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*"/>
                                                         <ColumnDefinition Width="Auto"/>
@@ -1429,10 +1439,10 @@
                                             </StackPanel>
                                         </Border>
 
-                                        <TextBlock Text="حالت مزاحم نشو (سکوت)" FontSize="13" FontWeight="Bold"
-                                                   Foreground="{DynamicResource AccentBrush}" Margin="2,0,0,6"/>
+                                        <TextBlock Text="حالت مزاحم نشو (سکوت)" FontSize="12" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="2,0,0,8"/>
 
-                                        <Border CornerRadius="12" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="11,8.5" Margin="0,0,0,2">
+                                        <Border CornerRadius="12" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="12,8" Margin="0,0,0,4">
                                             <StackPanel>
                                                 <Grid Margin="0,0,0,8">
                                                     <Grid.ColumnDefinitions>
@@ -1441,7 +1451,7 @@
                                                     </Grid.ColumnDefinitions>
                                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
                                                         <TextBlock Text="حالت مزاحم نشو دستی" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                                        <TextBlock x:Name="DndEffectiveStatusText" Text="وضعیت فعلی: عادی" FontSize="11" Margin="0,1.5,0,0" Foreground="{DynamicResource TextMutedBrush}"/>
+                                                        <TextBlock x:Name="DndEffectiveStatusText" Text="وضعیت فعلی: عادی" FontSize="12" Margin="0,2,0,0" Foreground="{DynamicResource TextMutedBrush}"/>
                                                     </StackPanel>
                                                     <CheckBox x:Name="DndManualToggle" Grid.Column="1" Style="{StaticResource FluentToggleSwitch}" Click="OnDndManualToggled"/>
                                                 </Grid>
@@ -1468,7 +1478,7 @@
                                                     <CheckBox x:Name="QuietHoursToggle" Grid.Column="1" Style="{StaticResource FluentToggleSwitch}" Click="OnQuietHoursToggled"/>
                                                 </Grid>
 
-                                                <StackPanel x:Name="QuietHoursPanel" Visibility="Collapsed" Margin="0,9,0,0">
+                                                <StackPanel x:Name="QuietHoursPanel" Visibility="Collapsed" Margin="0,8,0,0">
                                                     <Grid>
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="*"/>
@@ -1477,38 +1487,38 @@
                                                         </Grid.ColumnDefinitions>
 
                                                         <!-- Start Time Pair (compact LTR HH:MM) -->
-                                                        <Border Grid.Column="0" CornerRadius="10" Background="{DynamicResource InputBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="8,4">
+                                                        <Border Grid.Column="0" CornerRadius="8" Background="{DynamicResource InputBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="8,4">
                                                             <Grid>
                                                                 <Grid.ColumnDefinitions>
                                                                     <ColumnDefinition Width="Auto"/>
                                                                     <ColumnDefinition Width="*"/>
                                                                 </Grid.ColumnDefinitions>
-                                                                <TextBlock Grid.Column="0" Text="از ساعت" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                                <TextBlock Grid.Column="0" Text="از ساعت" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" FlowDirection="LeftToRight" HorizontalAlignment="Center" VerticalAlignment="Center">
                                                                     <TextBox x:Name="QuietStartHourBox" Style="{StaticResource GlassTextBox}" Width="28" Height="24" Padding="0" BorderThickness="0" Background="Transparent" FontSize="14" FontWeight="SemiBold" TextChanged="OnQuietHoursInputChanged"/>
-                                                                    <TextBlock Text=":" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" Margin="1,0,1,1" Foreground="{DynamicResource AccentBrush}"/>
+                                                                    <TextBlock Text=":" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="1,0,1,1" Foreground="{DynamicResource AccentBrush}"/>
                                                                     <TextBox x:Name="QuietStartMinBox" Style="{StaticResource GlassTextBox}" Width="28" Height="24" Padding="0" BorderThickness="0" Background="Transparent" FontSize="14" FontWeight="SemiBold" TextChanged="OnQuietHoursInputChanged"/>
                                                                 </StackPanel>
                                                             </Grid>
                                                         </Border>
 
                                                         <!-- End Time Pair (compact LTR HH:MM) -->
-                                                        <Border Grid.Column="2" CornerRadius="10" Background="{DynamicResource InputBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="8,4">
+                                                        <Border Grid.Column="2" CornerRadius="8" Background="{DynamicResource InputBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="8,4">
                                                             <Grid>
                                                                 <Grid.ColumnDefinitions>
                                                                     <ColumnDefinition Width="Auto"/>
                                                                     <ColumnDefinition Width="*"/>
                                                                 </Grid.ColumnDefinitions>
-                                                                <TextBlock Grid.Column="0" Text="تا ساعت" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                                <TextBlock Grid.Column="0" Text="تا ساعت" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" FlowDirection="LeftToRight" HorizontalAlignment="Center" VerticalAlignment="Center">
                                                                     <TextBox x:Name="QuietEndHourBox" Style="{StaticResource GlassTextBox}" Width="28" Height="24" Padding="0" BorderThickness="0" Background="Transparent" FontSize="14" FontWeight="SemiBold" TextChanged="OnQuietHoursInputChanged"/>
-                                                                    <TextBlock Text=":" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" Margin="1,0,1,1" Foreground="{DynamicResource AccentBrush}"/>
+                                                                    <TextBlock Text=":" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="1,0,1,1" Foreground="{DynamicResource AccentBrush}"/>
                                                                     <TextBox x:Name="QuietEndMinBox" Style="{StaticResource GlassTextBox}" Width="28" Height="24" Padding="0" BorderThickness="0" Background="Transparent" FontSize="14" FontWeight="SemiBold" TextChanged="OnQuietHoursInputChanged"/>
                                                                 </StackPanel>
                                                             </Grid>
                                                         </Border>
                                                     </Grid>
-                                                    <TextBlock x:Name="QuietHoursHintText" Text="در این بازه یادآورها بی‌صدا و بدون پرش در تب زنگوله ثبت می‌شوند." FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                                    <TextBlock x:Name="QuietHoursHintText" Text="در این بازه یادآورها بی‌صدا در تب زنگوله ثبت می‌شوند" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,8,0,0"/>
                                                 </StackPanel>
                                             </StackPanel>
                                         </Border>
@@ -1516,10 +1526,10 @@
 
                                     <!-- ========== SUB-TAB 3: SYSTEM, HOTKEY & AUTO-UPDATE ========== -->
                                     <StackPanel x:Name="SettingsSystemPanel" Visibility="Collapsed">
-                                        <TextBlock Text="ویندوز و میانبر کیبورد" FontSize="13" FontWeight="Bold"
-                                                   Foreground="{DynamicResource AccentBrush}" Margin="2,0,0,6"/>
+                                        <TextBlock Text="ویندوز و میانبر کیبورد" FontSize="12" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="2,0,0,8"/>
 
-                                        <Border CornerRadius="12" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="11,8.5" Margin="0,0,0,9">
+                                        <Border CornerRadius="12" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="12,8" Margin="0,0,0,12">
                                             <StackPanel>
                                                 <Grid Margin="0,0,0,8">
                                                     <Grid.ColumnDefinitions>
@@ -1546,12 +1556,12 @@
                                                     </Grid.ColumnDefinitions>
                                                     <Border x:Name="HotkeyDisplayPill"
                                                             Grid.Column="0"
-                                                            CornerRadius="9"
+                                                            CornerRadius="8"
                                                             Background="{DynamicResource InputBgBrush}"
                                                             BorderBrush="{DynamicResource SubtleBorderBrush}"
                                                             BorderThickness="1"
-                                                            Padding="8,5.5"
-                                                            Margin="0,0,6,0">
+                                                            Padding="8,6"
+                                                            Margin="0,0,8,0">
                                                         <TextBlock x:Name="HotkeyCurrentText"
                                                                    Text="Ctrl + Alt + G"
                                                                    FontSize="13"
@@ -1565,29 +1575,29 @@
                                                         <Button x:Name="RecordHotkeyBtn"
                                                                 Style="{StaticResource SoftPillButton}"
                                                                 Content="تغییر"
-                                                                Padding="11,5"
+                                                                Padding="12,6"
                                                                 Margin="0,0,4,0"
                                                                 Click="OnRecordHotkeyClicked"/>
                                                         <Button Style="{StaticResource SoftPillButton}"
                                                                 Content="پیش‌فرض"
-                                                                Padding="8,5"
+                                                                Padding="8,6"
                                                                 Click="OnResetHotkeyClicked"/>
                                                     </StackPanel>
                                                 </Grid>
 
                                                 <TextBlock x:Name="HotkeyStatusText"
-                                                           Text="کلیدهای حساس سیستم و میانبرهای اشغال‌شده خودکار مسدود می‌شوند."
-                                                           FontSize="11"
+                                                           Text="کلیدهای حساس سیستم و میانبرهای اشغال‌شده خودکار مسدود می‌شوند"
+                                                           FontSize="12"
                                                            TextWrapping="Wrap"
-                                                           Margin="0,6,0,0"
+                                                           Margin="0,8,0,0"
                                                            Foreground="{DynamicResource TextMutedBrush}"/>
                                             </StackPanel>
                                         </Border>
 
-                                        <TextBlock Text="به‌روزرسانی خودکار" FontSize="13" FontWeight="Bold"
-                                                   Foreground="{DynamicResource AccentBrush}" Margin="2,0,0,6"/>
+                                        <TextBlock Text="به‌روزرسانی خودکار" FontSize="12" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="2,0,0,8"/>
 
-                                        <Border CornerRadius="12" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="11,8.5" Margin="0,0,0,2">
+                                        <Border CornerRadius="12" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" Padding="12,8" Margin="0,0,0,4">
                                             <StackPanel>
                                                 <Grid Margin="0,0,0,8">
                                                     <Grid.ColumnDefinitions>
@@ -1607,13 +1617,13 @@
                                                     </Grid.ColumnDefinitions>
                                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
                                                         <TextBlock x:Name="UpdateCurrentVersionText"
-                                                                   Text="نسخه فعلی: ۱.۳.۱"
+                                                                   Text="نسخه فعلی: ۱.۳.۴"
                                                                    FontSize="13"
                                                                    FontWeight="SemiBold"
                                                                    Foreground="{DynamicResource TextPrimaryBrush}"/>
                                                         <TextBlock x:Name="UpdateStatusText"
-                                                                   Text="برای بررسی آخرین ریلیز کلیک کنید."
-                                                                   FontSize="11"
+                                                                   Text="برای بررسی آخرین نسخه کلیک کنید"
+                                                                   FontSize="12"
                                                                    TextWrapping="Wrap"
                                                                    Margin="0,2,0,0"
                                                                    Foreground="{DynamicResource TextMutedBrush}"/>
@@ -1623,7 +1633,7 @@
                                                         <Button x:Name="CheckUpdateBtn"
                                                                 Style="{StaticResource SoftPillButton}"
                                                                 Content="بررسی آپدیت"
-                                                                Padding="10,5"
+                                                                Padding="12,6"
                                                                 FontSize="12"
                                                                 Click="OnCheckUpdateClicked"/>
                                                     </StackPanel>
@@ -1636,11 +1646,11 @@
                                                         Background="{DynamicResource AccentBrush}"
                                                         BorderBrush="{DynamicResource AccentBrush}"
                                                         Foreground="{DynamicResource AccentOnFillBrush}"
-                                                        FontWeight="Bold"
+                                                        FontWeight="SemiBold"
                                                         FontSize="13"
                                                         Content="آپدیت خودکار به نسخه جدید"
-                                                        Padding="10,6"
-                                                        Margin="0,9,0,0"
+                                                        Padding="12,6"
+                                                        Margin="0,8,0,0"
                                                         Click="OnInstallUpdateClicked"/>
 
                                                 <!-- Live Download Progress Bar inside Settings -->
@@ -1659,20 +1669,20 @@
                     </Grid>
                 </DockPanel>
 
-                <!-- Floating Mini Toast ("کپی شد!") -->
+                <!-- Floating Mini Toast ("کپی شد") -->
                 <Border x:Name="ToastBanner"
                         VerticalAlignment="Bottom"
                         HorizontalAlignment="Center"
-                        Margin="0,0,0,18"
-                        Padding="14,6"
-                        CornerRadius="16"
+                        Margin="0,0,0,16"
+                        Padding="16,6"
+                        CornerRadius="8"
                         Background="{DynamicResource AccentBrush}"
                         Opacity="0"
                         IsHitTestVisible="False">
                     <TextBlock x:Name="ToastText"
-                               Text="کپی شد!"
+                               Text="کپی شد"
                                FontSize="13"
-                               FontWeight="Bold"
+                               FontWeight="SemiBold"
                                Foreground="{DynamicResource AccentOnFillBrush}"/>
                 </Border>
                     </Grid>
@@ -1695,7 +1705,7 @@
 
             <Grid>
                 <Border x:Name="SideCardShadowBorder"
-                        CornerRadius="18"
+                        CornerRadius="16"
                         Background="{DynamicResource SideCardBgBrush}"
                         IsHitTestVisible="False">
                     <Border.Effect>
@@ -1703,15 +1713,15 @@
                     </Border.Effect>
                 </Border>
 
-                <Border CornerRadius="18"
+                <Border CornerRadius="16"
                         BorderThickness="1"
                         BorderBrush="{DynamicResource CardBorderBrush}"
                         Background="Transparent">
-                    <Grid Margin="14,13,14,14">
+                    <Grid Margin="16,12,16,12">
                 <!-- SIDE VIEW A: DAY DETAILS (Date + Copy + Personal Notes + Official Occasions) -->
                 <DockPanel x:Name="SideDetailsView" Visibility="Visible">
                     <!-- Header: Selected Date + Close Button -->
-                    <Grid DockPanel.Dock="Top" Margin="0,0,0,9">
+                    <Grid DockPanel.Dock="Top" Margin="0,0,0,12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
@@ -1719,16 +1729,17 @@
 
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                             <Border x:Name="SideDayBadge"
-                                    Width="38" Height="38"
-                                    CornerRadius="11"
+                                    Width="36" Height="36"
+                                    CornerRadius="8"
                                     Background="{DynamicResource AccentSoftBrush}"
-                                    BorderBrush="{DynamicResource AccentBrush}"
+                                    BorderBrush="{DynamicResource SubtleBorderBrush}"
                                     BorderThickness="1"
-                                    Margin="0,0,10,0">
+                                    Margin="0,0,12,0">
                                 <TextBlock x:Name="SideDayNumberText"
                                            Text="۶"
                                            FontSize="18"
-                                           FontWeight="Bold"
+                                           FontWeight="SemiBold"
+                                           Typography.NumeralAlignment="Tabular"
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Center"
                                            Foreground="{DynamicResource AccentBrush}"/>
@@ -1737,7 +1748,7 @@
                                 <TextBlock x:Name="SideMonthYearText"
                                            Text="دی ۱۴۰۵"
                                            FontSize="14"
-                                           FontWeight="Bold"
+                                           FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextPrimaryBrush}"/>
                                 <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
                                     <TextBlock x:Name="SideWeekdayText"
@@ -1879,36 +1890,37 @@
                                         <UniformGrid x:Name="SidePrayerGrid" Columns="3" Rows="2"/>
                                         <TextBlock x:Name="SidePrayerExtraText"
                                                    Text="عصر ۱۴:۴۳  •  عشاء ۱۸:۱۳"
-                                                   FontSize="11"
+                                                   FontSize="12"
+                                                   Typography.NumeralAlignment="Tabular"
                                                    HorizontalAlignment="Center"
-                                                   Margin="0,6,0,0"
+                                                   Margin="0,8,0,0"
                                                    Foreground="{DynamicResource TextMutedBrush}"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
 
                             <!-- Personal Notes & Reminders Header (Zero clutter when empty!) -->
-                            <Grid Margin="1,0,1,7">
+                            <Grid Margin="0,0,0,8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                                     <TextBlock Text="یادداشت و یادآور"
-                                               FontSize="13"
-                                               FontWeight="Bold"
-                                               Foreground="#FBBF24"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
                                                VerticalAlignment="Center"/>
                                     <Border x:Name="SideNotesCountPill"
                                             Visibility="Collapsed"
                                             Margin="6,0,0,0"
-                                            Padding="5.5,0.5"
+                                            Padding="6,1"
                                             CornerRadius="6"
-                                            Background="#28FBBF24">
+                                            Background="#24FBBF24">
                                         <TextBlock x:Name="SideNotesCountText"
                                                    Text="۱"
                                                    FontSize="11"
-                                                   FontWeight="Bold"
+                                                   FontWeight="SemiBold"
                                                    Foreground="#FBBF24"/>
                                     </Border>
                                 </StackPanel>
@@ -1916,16 +1928,16 @@
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                     <Button Style="{StaticResource SoftPillButton}"
                                             Content="+ یادداشت"
-                                            Padding="7,2.5"
-                                            FontSize="11"
+                                            Padding="8,3"
+                                            FontSize="11.5"
                                             Margin="0,0,4,0"
                                             ToolTip="ثبت یادداشت برای این روز"
                                             Click="OnSideNewNoteClicked"/>
                                     <Button Style="{StaticResource SoftPillButton}"
-                                            Padding="7,2.5"
-                                            FontSize="11"
+                                            Padding="8,3"
+                                            FontSize="11.5"
                                             Background="#22FBBF24"
-                                            BorderBrush="#55FBBF24"
+                                            BorderBrush="#44FBBF24"
                                             Foreground="#FBBF24"
                                             ToolTip="تنظیم یادآور ساعتی (به وقت تهران)"
                                             Click="OnSideNewReminderClicked">
@@ -1933,7 +1945,7 @@
                                             <Path Width="10" Height="10" Stretch="Uniform" Margin="0,0,4,0"
                                                   Stroke="#FBBF24" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                                   Data="M10,3 A4.8,4.8 0 0 0 5.2,7.8 V11.5 L3.8,13.5 H16.2 L14.8,11.5 V7.8 A4.8,4.8 0 0 0 10,3 Z M8.5,16 A1.6,1.6 0 0 0 11.5,16"/>
-                                            <TextBlock Text="یادآور" FontSize="11" FontWeight="SemiBold"/>
+                                            <TextBlock Text="یادآور" FontSize="11.5" FontWeight="SemiBold"/>
                                         </StackPanel>
                                     </Button>
                                 </StackPanel>
@@ -1944,10 +1956,10 @@
 
                             <!-- Official Events Section Title -->
                             <TextBlock Text="مناسبت‌های این روز"
-                                       FontSize="13"
-                                       FontWeight="Bold"
-                                       Foreground="{DynamicResource AccentBrush}"
-                                       Margin="1,0,1,7"/>
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       Margin="0,0,0,8"/>
 
                             <StackPanel x:Name="SideEventsListPanel"/>
                         </StackPanel>
@@ -2079,10 +2091,10 @@
 
                                         <!-- 1-click Tehran time presets -->
                                         <UniformGrid Columns="4">
-                                            <Button Style="{StaticResource SoftPillButton}" Content="۰۹:۰۰" FontSize="11" Padding="3,4" Margin="2,0" Click="OnPresetTime09"/>
-                                            <Button Style="{StaticResource SoftPillButton}" Content="۱۲:۰۰" FontSize="11" Padding="3,4" Margin="2,0" Click="OnPresetTime12"/>
-                                            <Button Style="{StaticResource SoftPillButton}" Content="۱۸:۰۰" FontSize="11" Padding="3,4" Margin="2,0" Click="OnPresetTime18"/>
-                                            <Button Style="{StaticResource SoftPillButton}" Content="۲۱:۰۰" FontSize="11" Padding="3,4" Margin="2,0" Click="OnPresetTime21"/>
+                                            <Button x:Name="PresetTime09Btn" Style="{StaticResource SoftPillButton}" Content="۰۹:۰۰" FontSize="11.5" Padding="3,4" Margin="2,0" Click="OnPresetTime09"/>
+                                            <Button x:Name="PresetTime12Btn" Style="{StaticResource SoftPillButton}" Content="۱۲:۰۰" FontSize="11.5" Padding="3,4" Margin="2,0" Click="OnPresetTime12"/>
+                                            <Button x:Name="PresetTime18Btn" Style="{StaticResource SoftPillButton}" Content="۱۸:۰۰" FontSize="11.5" Padding="3,4" Margin="2,0" Click="OnPresetTime18"/>
+                                            <Button x:Name="PresetTime21Btn" Style="{StaticResource SoftPillButton}" Content="۲۱:۰۰" FontSize="11.5" Padding="3,4" Margin="2,0" Click="OnPresetTime21"/>
                                         </UniformGrid>
                                     </StackPanel>
 

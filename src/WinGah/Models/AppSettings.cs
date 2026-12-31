@@ -12,6 +12,8 @@ public sealed class AppSettings
     public WinGahThemeMode ThemeMode { get; set; } = WinGahThemeMode.AutoSeason;
     public BaseAppearance BaseAppearance { get; set; } = BaseAppearance.System;
     public bool EnableSeasonalEffects { get; set; } = true;
+    public bool UsePersianDigits { get; set; } = true;
+    public bool Use24HourClock { get; set; } = true;
 
     public bool ShowTaskbarWidget { get; set; } = true;
     public bool ShowSecondsOnTaskbar { get; set; } = true;

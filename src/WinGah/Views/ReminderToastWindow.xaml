@@ -37,24 +37,7 @@
                 BorderBrush="{DynamicResource CardBorderBrush}"
                 Background="Transparent">
             <Grid x:Name="ToastClipGrid" SizeChanged="OnToastClipSizeChanged">
-            <!-- Soft ambient glow behind icon -->
-            <Ellipse x:Name="ToastGlowEllipse"
-                     Width="160" Height="160"
-                     HorizontalAlignment="Left" VerticalAlignment="Top"
-                     Margin="-55,-65,0,0" IsHitTestVisible="False">
-                <Ellipse.Fill>
-                    <RadialGradientBrush>
-                        <GradientStop Color="#2AFBBF24" Offset="0"/>
-                        <GradientStop Color="#00000000" Offset="1"/>
-                    </RadialGradientBrush>
-                </Ellipse.Fill>
-            </Ellipse>
-
-            <!-- Subtle top glass rim -->
-            <Border Height="1" VerticalAlignment="Top" Margin="16,0"
-                    Background="{DynamicResource InnerHighlightBrush}" IsHitTestVisible="False"/>
-
-            <StackPanel Margin="15,14,15,13">
+            <StackPanel Margin="16,12,16,12">
                 <!-- Hero Row: Bell icon + User's Reminder Title + Body + Close -->
                 <Grid Margin="0,0,0,10">
                     <Grid.ColumnDefinitions>
@@ -66,12 +49,12 @@
                     <Border x:Name="ToastIconBorder"
                             Grid.Column="0"
                             Width="36" Height="36"
-                            CornerRadius="11"
+                            CornerRadius="8"
                             Background="#24FBBF24"
-                            BorderBrush="#50FBBF24"
+                            BorderBrush="#44FBBF24"
                             BorderThickness="1"
                             VerticalAlignment="Top"
-                            Margin="0,1,11,0">
+                            Margin="0,0,12,0">
                         <Path x:Name="ToastIconPath"
                               Width="17" Height="17" Stretch="Uniform"
                               Stroke="#FBBF24" StrokeThickness="1.75"
@@ -156,13 +139,14 @@
                             Background="{DynamicResource AccentBrush}"
                             BorderBrush="{DynamicResource AccentBrush}"
                             Foreground="{DynamicResource AccentOnFillBrush}"
-                            FontWeight="Bold"
+                            FontWeight="SemiBold"
                             FontSize="13"
                             Content="انجام شد ✓"
-                            Padding="10,6"
+                            Padding="12,6"
                             Click="OnCompleteClicked"/>
 
-                    <Button Grid.Column="2"
+                    <Button x:Name="SnoozeBtn"
+                            Grid.Column="2"
                             Style="{StaticResource SoftPillButton}"
                             FontSize="13"
                             Content="۱۰ دقیقه بعد"

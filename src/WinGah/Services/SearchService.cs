@@ -281,7 +281,7 @@ public sealed class SearchService
         string subtitle = FormatDateSubtitle(shamsi, daysDiff);
         if (note.HasReminder)
         {
-            string time = PersianCalendarEngine.ToPersianDigits($"{note.ReminderHour:00}:{note.ReminderMinute:00}");
+            string time = PersianCalendarEngine.FormatClockTime(note.ReminderHour, note.ReminderMinute);
             subtitle = $"{subtitle}  •  {time} تهران";
         }
         else if (!string.IsNullOrWhiteSpace(note.Body))

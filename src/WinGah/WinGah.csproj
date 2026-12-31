@@ -8,7 +8,7 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>WinGah</AssemblyName>
     <RootNamespace>WinGah</RootNamespace>
-    <Version>1.3.3</Version>
+    <Version>1.3.4</Version>
     <Product>WinGah — وین‌گاه</Product>
     <Description>Lightweight Windows 11 Persian Calendar and Iran Clock</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>
